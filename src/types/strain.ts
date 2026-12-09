@@ -183,7 +183,68 @@ export interface SimilarStrainEntry {
   notes: ComparisonNote[];
 }
 
+export type ReviewMediaType = 'photo' | 'video';
+
+export interface ReviewMediaItem {
+  id: string;
+  type: ReviewMediaType;
+  /** Image src or object URL for photo/video */
+  url: string;
+  /** Optional poster thumbnail for video items */
+  posterUrl?: string;
+  /** Optional display duration label for videos (e.g. "0:24") */
+  durationLabel?: string;
+  caption?: string;
+  stage?: string;
+  authorHandle: string;
+  createdAt: string;
+}
+
+export type CultivationEnvironment = 'Indoor' | 'Outdoor' | 'Greenhouse';
+export type EaseRating = 'Easy' | 'Medium' | 'Hard';
+export type OdorRating = 'Weak' | 'Medium' | 'Strong';
+
+export interface ReviewStructuredData {
+  flavors?: FlavorKey[];
+  effects?: EffectKey[];
+  /** 0 = 100% Sativa, 50 = Balanced, 100 = 100% Indica */
+  indicaPercent?: number;
+  environment?: CultivationEnvironment;
+  ease?: EaseRating;
+  /** Seed-to-harvest weeks (autoflower) or flowering weeks (photoperiod) */
+  durationWeeks?: number;
+  yieldGPlant?: number;
+  heightCm?: number;
+  odor?: OdorRating;
+}
+
+export type ReviewModerationStatus = 'approved' | 'pending';
+
+export interface StrainReview {
+  id: string;
+  strainId: string;
+  authorHandle: string;
+  authorSince?: string;
+  createdAt: string;
+  rating: number;
+  text: string;
+  media: ReviewMediaItem[];
+  structured: ReviewStructuredData;
+  status: ReviewModerationStatus;
+}
+
+export interface MockUser {
+  handle: string;
+  email: string;
+  verified: boolean;
+}
+
 export type ActiveView =
   | { type: 'home' }
   | { type: 'category'; categoryId: CarouselCategoryId | 'all' }
-  | { type: 'strain'; strainId: string };
+  | { type: 'strain'; strainId: string }
+  | {
+      type: 'review';
+      strainId: string;
+      focusSection?: 'media' | 'rating' | 'data';
+    };

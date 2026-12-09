@@ -14,23 +14,31 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowLeft,
   BarChart3,
+  LogOut,
   MessageSquare,
   Monitor,
   RotateCcw,
   Smartphone,
+  UserCheck,
+  UserRound,
 } from 'lucide-react';
 import { CategoryView } from './components/CategoryView';
 import { ConversationalFinder } from './components/ConversationalFinder';
 import { MatchResultsPanel } from './components/MatchResultsPanel';
 import { PopularCarousel } from './components/PopularCarousel';
 import { StrainDetailView } from './components/StrainDetailView';
-import { getStrainById, STRAINS } from './data/strains';
+import { StrainReviewView } from './components/StrainReviewView';
+import { INITIAL_COMMUNITY_REVIEWS } from './data/reviews';
+import { STRAINS } from './data/strains';
 import {
   ActiveView,
   CarouselCategoryId,
+  MockUser,
   SelectionCriterion,
+  StrainReview,
   TraitType,
 } from './types/strain';
+import { mergeStrainWithCommunityReviews } from './utils/communityData';
 import { computeRankedMatches } from './utils/matching';
 
 export default function App() {
@@ -52,6 +60,12 @@ export default function App() {
   const [comparedMatchId, setComparedMatchId] = useState<string | null>(null);
   const [finderResetKey, setFinderResetKey] = useState(0);
 
+  // Community Reviews & Member Account State (starts signed-out to show intentional anti-spam gate)
+  const [currentUser, setCurrentUser] = useState<MockUser | null>(null);
+  const [communityReviews, setCommunityReviews] = useState<StrainReview[]>(
+    INITIAL_COMMUNITY_REVIEWS
+  );
+
   const finderSectionRef = useRef<HTMLDivElement>(null);
   const mobileScrollRef = useRef<HTMLDivElement>(null);
   const pendingFinderScrollRef = useRef<ScrollBehavior | null>(null);
@@ -68,15 +82,29 @@ export default function App() {
 
   const isMobileUI = isNativeMobile || previewMode === 'mobile';
 
+  // Blend approved user-generated data alongside legacy DB strain records
+  const enrichedStrains = useMemo(
+    () =>
+      STRAINS.map((strain) =>
+        mergeStrainWithCommunityReviews(strain, communityReviews)
+      ),
+    [communityReviews]
+  );
+
+  const getEnrichedStrainById = (id: string | null | undefined) => {
+    if (!id) return undefined;
+    return enrichedStrains.find((s) => s.id === id);
+  };
+
   const referenceStrain = useMemo(
-    () => getStrainById(referenceStrainId),
-    [referenceStrainId]
+    () => getEnrichedStrainById(referenceStrainId),
+    [enrichedStrains, referenceStrainId]
   );
 
   const rankedMatches = useMemo(() => {
     if (!referenceStrain && criteria.length === 0) return [];
-    return computeRankedMatches(STRAINS, referenceStrain, criteria);
-  }, [referenceStrain, criteria]);
+    return computeRankedMatches(enrichedStrains, referenceStrain, criteria);
+  }, [enrichedStrains, referenceStrain, criteria]);
 
   // Keep comparedMatchId pinned to top #1 whenever criteria/reference changes and current isn't valid
   useEffect(() => {
@@ -176,12 +204,31 @@ export default function App() {
     navigateTo({ type: 'strain', strainId });
   };
 
+  const handleOpenReviewPage = (
+    strainId: string,
+    focusSection?: 'media' | 'rating' | 'data'
+  ) => {
+    navigateTo({ type: 'review', strainId, focusSection });
+  };
+
+  const handleSubmitReview = (review: StrainReview) => {
+    setCommunityReviews((prev) => [review, ...prev]);
+  };
+
+  const handlePreviewApproveReview = (reviewId: string) => {
+    setCommunityReviews((prev) =>
+      prev.map((r) => (r.id === reviewId ? { ...r, status: 'approved' } : r))
+    );
+  };
+
   const handleOpenCategory = (categoryId: CarouselCategoryId | 'all') => {
     navigateTo({ type: 'category', categoryId });
   };
 
   const handleGoBack = () => {
-    if (previousView.type !== activeView.type) {
+    if (activeView.type === 'review') {
+      setActiveView({ type: 'strain', strainId: activeView.strainId });
+    } else if (previousView.type !== activeView.type) {
       setActiveView(previousView);
     } else {
       setActiveView({ type: 'home' });
@@ -245,9 +292,14 @@ export default function App() {
 
 
   const activeStrainDetail =
-    activeView.type === 'strain'
-      ? getStrainById(activeView.strainId)
+    activeView.type === 'strain' || activeView.type === 'review'
+      ? getEnrichedStrainById(activeView.strainId)
       : undefined;
+
+  const activeStrainReviews = useMemo(() => {
+    if (!activeStrainDetail) return [];
+    return communityReviews.filter((r) => r.strainId === activeStrainDetail.id);
+  }, [activeStrainDetail, communityReviews]);
 
   const hasLiveMatches = rankedMatches.length > 0;
 
@@ -369,8 +421,26 @@ export default function App() {
         {activeView.type === 'strain' && activeStrainDetail && (
           <StrainDetailView
             strain={activeStrainDetail}
+            allStrains={enrichedStrains}
+            reviews={activeStrainReviews}
             onSelectStrain={handleOpenStrain}
             onExploreInFinder={handleExploreInFinder}
+            onOpenReviewPage={(focus) =>
+              handleOpenReviewPage(activeStrainDetail.id, focus)
+            }
+            onPreviewApproveReview={handlePreviewApproveReview}
+            onBack={handleGoBack}
+            isMobileLayout
+          />
+        )}
+
+        {activeView.type === 'review' && activeStrainDetail && (
+          <StrainReviewView
+            strain={activeStrainDetail}
+            currentUser={currentUser}
+            focusSection={activeView.focusSection}
+            onSignIn={setCurrentUser}
+            onSubmitReview={handleSubmitReview}
             onBack={handleGoBack}
             isMobileLayout
           />
@@ -486,9 +556,9 @@ export default function App() {
         </div>
       </header>
 
-      {/* Workspace Sub-Bar: Interactive Desktop / Mobile 390px Mockup Switcher */}
+      {/* Workspace Sub-Bar: Interactive Desktop / Mobile 390px Mockup Switcher & Mock Account State */}
       <div className="border-b border-white/[0.06] bg-[#111418]">
-        <div className="max-w-[1360px] mx-auto px-6 py-2.5 flex items-center justify-between gap-4">
+        <div className="max-w-[1360px] mx-auto px-6 py-2.5 flex flex-wrap items-center justify-between gap-4">
           <div className="text-xs text-[#8B95A1] truncate">
             <span>Seed Selection Studio</span>
             <span aria-hidden="true"> · </span>
@@ -497,35 +567,70 @@ export default function App() {
             <span>5+ review cutoff</span>
           </div>
 
-          <div
-            role="group"
-            aria-label="Mockup viewport preview mode"
-            className="flex items-center gap-1 p-1 rounded-lg bg-[#0D0F12] border border-white/[0.08] shrink-0"
-          >
-            <button
-              type="button"
-              onClick={() => setPreviewMode('desktop')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400 ${
-                previewMode === 'desktop'
-                  ? 'bg-[#1F242C] text-[#F3F5F8]'
-                  : 'text-[#8B95A1] hover:text-[#D8DEE6]'
-              }`}
+          <div className="flex items-center gap-3 shrink-0">
+            {/* Subtle Mockup Account Switcher so developers can test guest gate vs signed-in review composer */}
+            {currentUser ? (
+              <div className="inline-flex items-center gap-2 text-xs text-[#A5AEB9]">
+                <span className="inline-flex items-center gap-1.5 text-emerald-300 font-medium whitespace-nowrap">
+                  <UserCheck className="w-3.5 h-3.5" />
+                  <span>@{currentUser.handle}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCurrentUser(null)}
+                  className="inline-flex items-center gap-1 text-[#858F9B] hover:text-[#F3F5F8] transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400 rounded"
+                >
+                  <LogOut className="w-3 h-3" />
+                  <span>Sign out</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  setCurrentUser({
+                    handle: 'north_tent',
+                    email: 'north_tent@cultivar.example',
+                    verified: true,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 text-xs text-[#969FA9] hover:text-[#F3F5F8] transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400 rounded"
+              >
+                <UserRound className="w-3.5 h-3.5" />
+                <span>Guest · Sign in</span>
+              </button>
+            )}
+
+            <div
+              role="group"
+              aria-label="Mockup viewport preview mode"
+              className="flex items-center gap-1 p-1 rounded-lg bg-[#0D0F12] border border-white/[0.08] shrink-0"
             >
-              <Monitor className="w-3.5 h-3.5" />
-              <span>Desktop View</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setPreviewMode('mobile')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400 ${
-                previewMode === 'mobile'
-                  ? 'bg-[#1F242C] text-[#F3F5F8]'
-                  : 'text-[#8B95A1] hover:text-[#D8DEE6]'
-              }`}
-            >
-              <Smartphone className="w-3.5 h-3.5" />
-              <span>Mobile 390px</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setPreviewMode('desktop')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400 ${
+                  previewMode === 'desktop'
+                    ? 'bg-[#1F242C] text-[#F3F5F8]'
+                    : 'text-[#8B95A1] hover:text-[#D8DEE6]'
+                }`}
+              >
+                <Monitor className="w-3.5 h-3.5" />
+                <span>Desktop View</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewMode('mobile')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400 ${
+                  previewMode === 'mobile'
+                    ? 'bg-[#1F242C] text-[#F3F5F8]'
+                    : 'text-[#8B95A1] hover:text-[#D8DEE6]'
+                }`}
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                <span>Mobile 390px</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -654,8 +759,25 @@ export default function App() {
             {activeView.type === 'strain' && activeStrainDetail && (
               <StrainDetailView
                 strain={activeStrainDetail}
+                allStrains={enrichedStrains}
+                reviews={activeStrainReviews}
                 onSelectStrain={handleOpenStrain}
                 onExploreInFinder={handleExploreInFinder}
+                onOpenReviewPage={(focus) =>
+                  handleOpenReviewPage(activeStrainDetail.id, focus)
+                }
+                onPreviewApproveReview={handlePreviewApproveReview}
+                onBack={handleGoBack}
+              />
+            )}
+
+            {activeView.type === 'review' && activeStrainDetail && (
+              <StrainReviewView
+                strain={activeStrainDetail}
+                currentUser={currentUser}
+                focusSection={activeView.focusSection}
+                onSignIn={setCurrentUser}
+                onSubmitReview={handleSubmitReview}
                 onBack={handleGoBack}
               />
             )}

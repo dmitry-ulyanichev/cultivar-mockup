@@ -1,7 +1,11 @@
-import React, { useMemo } from 'react';
-import { ArrowLeft, ArrowRight, Star } from 'lucide-react';
-import { STRAINS } from '../data/strains';
-import { ComparisonNote, Strain } from '../types/strain';
+import React, { useMemo, useState } from 'react';
+import { ArrowLeft, ArrowRight, PenLine, Star } from 'lucide-react';
+import {
+  ComparisonNote,
+  ReviewMediaItem,
+  Strain,
+  StrainReview,
+} from '../types/strain';
 import { getSimilarStrains } from '../utils/matching';
 import { EffectsRadarChart } from './charts/EffectsRadarChart';
 import { FlavorPieChart } from './charts/FlavorPieChart';
@@ -17,11 +21,17 @@ import {
   getEffectiveSativaIndicaBalance,
   SativaIndicaRidgeChart,
 } from './charts/SativaIndicaRidgeChart';
+import { MediaGallerySection, MediaLightbox } from './MediaGallerySection';
+import { StrainReviewsSection } from './StrainReviewsSection';
 
 interface StrainDetailViewProps {
   strain: Strain;
+  allStrains: Strain[];
+  reviews: StrainReview[];
   onSelectStrain: (strainId: string) => void;
   onExploreInFinder: () => void;
+  onOpenReviewPage: (focusSection?: 'media' | 'rating' | 'data') => void;
+  onPreviewApproveReview?: (reviewId: string) => void;
   onBack: () => void;
   isMobileLayout?: boolean;
 }
@@ -39,15 +49,46 @@ function getNoteClass(note: ComparisonNote): string {
 
 export const StrainDetailView: React.FC<StrainDetailViewProps> = ({
   strain,
+  allStrains,
+  reviews,
   onSelectStrain,
   onExploreInFinder,
+  onOpenReviewPage,
+  onPreviewApproveReview,
   onBack,
   isMobileLayout = false,
 }) => {
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+
   const similarList = useMemo(
-    () => getSimilarStrains(strain, STRAINS, 6),
-    [strain]
+    () => getSimilarStrains(strain, allStrains, 6),
+    [strain, allStrains]
   );
+
+  const approvedReviews = useMemo(
+    () => reviews.filter((r) => r.status === 'approved'),
+    [reviews]
+  );
+
+  const pendingReviews = useMemo(
+    () => reviews.filter((r) => r.status === 'pending'),
+    [reviews]
+  );
+
+  const galleryMedia = useMemo<ReviewMediaItem[]>(() => {
+    const items: ReviewMediaItem[] = [];
+    for (const review of approvedReviews) {
+      for (const m of review.media) {
+        items.push(m);
+      }
+    }
+    return items;
+  }, [approvedReviews]);
+
+  const handleOpenLightboxById = (mediaId: string) => {
+    const idx = galleryMedia.findIndex((m) => m.id === mediaId);
+    if (idx >= 0) setLightboxIndex(idx);
+  };
 
   const balanceSummary = useMemo(
     () => getEffectiveSativaIndicaBalance(strain),
@@ -94,7 +135,7 @@ export const StrainDetailView: React.FC<StrainDetailViewProps> = ({
               </p>
             </div>
 
-            <div className="flex items-center gap-3 text-sm">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm">
               <span className="inline-flex items-center gap-1 font-mono font-semibold tabular-nums text-emerald-300">
                 <Star
                   aria-hidden="true"
@@ -105,6 +146,17 @@ export const StrainDetailView: React.FC<StrainDetailViewProps> = ({
               <span className="text-xs text-[#969FA9]">
                 {strain.reviewTier} reviews
               </span>
+              <span aria-hidden="true" className="text-xs text-[#555F6B]">
+                ·
+              </span>
+              <button
+                type="button"
+                onClick={() => onOpenReviewPage('rating')}
+                className="inline-flex items-center gap-1 text-xs font-medium text-emerald-300 hover:text-emerald-200 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400 rounded"
+              >
+                <PenLine className="w-3 h-3" />
+                <span>Rate &amp; review</span>
+              </button>
             </div>
           </div>
 
@@ -159,6 +211,15 @@ export const StrainDetailView: React.FC<StrainDetailViewProps> = ({
         </div>
       </div>
 
+      {/* Grower Photos & Videos Gallery (cleanly styled populated or compact empty state) */}
+      <MediaGallerySection
+        strainName={strain.name}
+        media={galleryMedia}
+        onAddMedia={() => onOpenReviewPage('media')}
+        onOpenLightbox={(idx) => setLightboxIndex(idx)}
+        isMobileLayout={isMobileLayout}
+      />
+
       {/* Signature Charts: Flavor Pie & 8-Effect Clock Radar */}
       <div
         className={`grid ${
@@ -200,13 +261,22 @@ export const StrainDetailView: React.FC<StrainDetailViewProps> = ({
 
       {/* Beginner-Friendly Grow Metrics */}
       <section className="rounded-xl bg-[#15181D] border border-white/[0.08] p-5 sm:p-6 flex flex-col gap-6">
-        <div className="border-b border-white/[0.07] pb-3">
-          <h2 className="font-display text-lg font-semibold text-[#F3F5F8]">
-            Cultivation Profile
-          </h2>
-          <p className="text-xs text-[#969FA9] mt-0.5">
-            Based on the experiences of amateur growers in real-world settings.
-          </p>
+        <div className="border-b border-white/[0.07] pb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <h2 className="font-display text-lg font-semibold text-[#F3F5F8]">
+              Cultivation Profile
+            </h2>
+            <p className="text-xs text-[#969FA9] mt-0.5">
+              Based on the experiences of amateur growers in real-world settings.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenReviewPage('data')}
+            className="text-xs font-medium text-emerald-300 hover:text-emerald-200 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400 rounded"
+          >
+            Share your grow data
+          </button>
         </div>
 
         <div
@@ -311,6 +381,18 @@ export const StrainDetailView: React.FC<StrainDetailViewProps> = ({
         })()}
       </section>
 
+      {/* Community Reviews & Member Contributions */}
+      <StrainReviewsSection
+        strain={strain}
+        approvedReviews={approvedReviews}
+        pendingReviews={pendingReviews}
+        galleryMedia={galleryMedia}
+        onWriteReview={() => onOpenReviewPage('rating')}
+        onOpenLightboxById={handleOpenLightboxById}
+        onPreviewApproveReview={onPreviewApproveReview}
+        isMobileLayout={isMobileLayout}
+      />
+
       {/* Similar Strains with Semantic Comparison Notes */}
       <section className="rounded-xl bg-[#15181D] border border-white/[0.08] overflow-hidden">
         <div className="px-5 py-4 border-b border-white/[0.07]">
@@ -389,6 +471,14 @@ export const StrainDetailView: React.FC<StrainDetailViewProps> = ({
           </button>
         </div>
       </section>
+
+      {/* Shared Lightbox Modal for Gallery & Review Thumbnails */}
+      <MediaLightbox
+        items={galleryMedia}
+        activeIndex={lightboxIndex}
+        onClose={() => setLightboxIndex(null)}
+        onChangeIndex={setLightboxIndex}
+      />
     </div>
   );
 };

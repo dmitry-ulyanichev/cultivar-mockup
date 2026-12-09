@@ -2,9 +2,9 @@ import React, { useId, useMemo, useRef, useState } from 'react';
 import { SativaIndicaVote, Strain } from '../../types/strain';
 
 /** Day-to-Night spectrum aligned with EffectsRadarChart */
-const SPECTRUM_SATIVA = '#FBBF24'; // Solar Gold (100% Sativa)
-const SPECTRUM_BALANCED = '#34D399'; // Botanical Emerald (50/50)
-const SPECTRUM_INDICA = '#818CF8'; // Twilight Indigo (100% Indica)
+export const SPECTRUM_SATIVA = '#FBBF24'; // Solar Gold (100% Sativa)
+export const SPECTRUM_BALANCED = '#34D399'; // Botanical Emerald (50/50)
+export const SPECTRUM_INDICA = '#818CF8'; // Twilight Indigo (100% Indica)
 
 function hexToRgb(hex: string): [number, number, number] {
   const n = parseInt(hex.slice(1), 16);
@@ -21,7 +21,7 @@ function lerpHex(hexA: string, hexB: string, t: number): string {
 }
 
 /** Sample Day-to-Night color along x ∈ [0, 100] (0 = 100% Sativa, 100 = 100% Indica) */
-function sampleSpectrumColor(indicaPercent: number): string {
+export function sampleSpectrumColor(indicaPercent: number): string {
   const t = Math.max(0, Math.min(1, indicaPercent / 100));
   return t < 0.5
     ? lerpHex(SPECTRUM_SATIVA, SPECTRUM_BALANCED, t * 2)
