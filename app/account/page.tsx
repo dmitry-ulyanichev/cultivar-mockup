@@ -2,7 +2,11 @@ import { Suspense } from 'react';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { getAuthUser } from '@/lib/auth';
-import { getAuthoredReviews, getPendingReviews } from '@/lib/account-read';
+import {
+  getAuthoredReviews,
+  getNotifications,
+  getPendingReviews,
+} from '@/lib/account-read';
 import { signOutAction } from '@/app/auth/actions';
 import { approveAction, rejectAction } from './moderation-actions';
 
@@ -28,9 +32,10 @@ async function AccountContent() {
   const user = await getAuthUser();
   if (!user) redirect('/auth/login');
 
-  const [authored, pending] = await Promise.all([
+  const [authored, pending, notifications] = await Promise.all([
     getAuthoredReviews(user),
     user.isAdmin ? getPendingReviews() : Promise.resolve([]),
+    getNotifications(user),
   ]);
 
   return (
@@ -93,7 +98,8 @@ async function AccountContent() {
                 )}
                 {review.status === 'rejected' && (
                   <p className="mt-2 text-xs text-red-400">
-                    This review was not accepted and is not visible to others.
+                    {review.rejectionReason ??
+                      'This review was not accepted and is not visible to others.'}
                   </p>
                 )}
               </li>
@@ -101,6 +107,52 @@ async function AccountContent() {
           </ul>
         )}
       </section>
+
+      {notifications.length > 0 && (
+        <section className="mt-14">
+          <h2 className="text-xs font-medium uppercase tracking-wider text-mist-500">
+            Notifications
+          </h2>
+          <ul className="mt-4 flex flex-col gap-2">
+            {notifications.map((note) => (
+              <li
+                key={note.id}
+                className={`rounded-lg border px-4 py-3 text-sm ${
+                  note.readAt
+                    ? 'border-white/10 bg-ink-900 text-mist-400'
+                    : 'border-leaf-400/25 bg-leaf-400/5 text-mist-200'
+                }`}
+              >
+                {note.type === 'review_approved' && (
+                  <span>Your review was approved and is now public.</span>
+                )}
+                {note.type === 'review_rejected' && (
+                  <span>
+                    Your review was not accepted.{' '}
+                    <span className="text-red-400">
+                      {String(note.payload.reason ?? '')}
+                    </span>
+                    {note.opinionId && (
+                      <>
+                        {' '}
+                        <Link
+                          href="/account"
+                          className="text-leaf-300 hover:underline"
+                        >
+                          Revise it from your reviews above.
+                        </Link>
+                      </>
+                    )}
+                  </span>
+                )}
+                {note.type === 'review_awaiting_approval' && (
+                  <span>A review is awaiting your approval.</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {user.isAdmin && (
         <section className="mt-14">

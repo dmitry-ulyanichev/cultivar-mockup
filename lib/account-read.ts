@@ -64,6 +64,8 @@ export interface AuthoredReview {
   rating: number | null;
   body: string | null;
   createdAt: string;
+  /** Why the AI rejected it, when it did. Survives reloads. */
+  rejectionReason: string | null;
 }
 
 export async function getAuthoredReviews(
@@ -78,8 +80,10 @@ export async function getAuthoredReviews(
     rating: string | null;
     body: string | null;
     created_at: Date;
+    ai_verdict: { reason?: string } | null;
   }>(
-    `select o.id, s.name, s.legacy_id, o.status, o.rating, o.body, o.created_at
+    `select o.id, s.name, s.legacy_id, o.status, o.rating, o.body, o.created_at,
+            o.ai_verdict
        from strain_opinions o
        join strains s on s.id = o.strain_id
       where o.profile_id = $1
@@ -96,6 +100,53 @@ export async function getAuthoredReviews(
     status: row.status,
     rating: row.rating === null ? null : Number(row.rating),
     body: row.body,
+    createdAt: row.created_at.toISOString(),
+    rejectionReason: row.ai_verdict?.reason ?? null,
+  }));
+}
+
+export interface UserNotification {
+  id: string;
+  type: string;
+  opinionId: string | null;
+  payload: Record<string, unknown>;
+  readAt: string | null;
+  createdAt: string;
+}
+
+/**
+ * The recipient's notifications, newest first.
+ *
+ * Nothing marks these read yet: there is no notification surface beyond this
+ * list, so an unread badge would have no meaning. `read_at` is carried through
+ * so the panel can show state once that exists.
+ */
+export async function getNotifications(
+  user: AuthUser,
+  limit = 30
+): Promise<UserNotification[]> {
+  const rows = await query<{
+    id: string;
+    type: string;
+    opinion_id: string | null;
+    payload: Record<string, unknown>;
+    read_at: Date | null;
+    created_at: Date;
+  }>(
+    `select id, type, opinion_id, payload, read_at, created_at
+       from notifications
+      where recipient_profile_id = $1
+      order by created_at desc
+      limit $2`,
+    [user.profileId, limit]
+  );
+
+  return rows.map((row) => ({
+    id: row.id,
+    type: row.type,
+    opinionId: row.opinion_id,
+    payload: row.payload,
+    readAt: row.read_at?.toISOString() ?? null,
     createdAt: row.created_at.toISOString(),
   }));
 }

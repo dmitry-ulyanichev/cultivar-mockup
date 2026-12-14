@@ -5,7 +5,7 @@ import { query } from '@/lib/db';
 import { getCachedStrain, getCachedStrainTraits } from '@/lib/catalog-cache';
 import { StrainViewTracker } from '@/components/strain-view-tracker';
 import { getAuthUser } from '@/lib/auth';
-import { getReviewDraft } from '@/lib/reviews';
+import { getOwnReview, getReviewDraft } from '@/lib/reviews';
 import { getApprovedReviews } from '@/lib/reviews-read';
 import { ReviewForm } from './review-form';
 
@@ -80,6 +80,7 @@ async function ReviewsSection({
   ]);
 
   const draft = user ? await getReviewDraft(user, strainId) : null;
+  const own = user ? await getOwnReview(user, strainId) : null;
 
   const traitOptions = traits.map((trait) => ({
     traitKey: trait.traitKey,
@@ -147,12 +148,46 @@ async function ReviewsSection({
 
         {user ? (
           <div className="mt-3">
-            <ReviewForm
-              legacyId={legacyId}
-              strainName={strainName}
-              traits={traitOptions}
-              draft={draft}
-            />
+            {own && own.status !== 'rejected' ? (
+              <div className="rounded-xl border border-white/10 bg-ink-900 p-6 text-sm text-mist-300">
+                <p>
+                  {own.status === 'approved'
+                    ? 'Your review is published.'
+                    : own.status === 'pending'
+                      ? 'Your review is awaiting approval.'
+                      : 'Your review is not currently visible.'}
+                </p>
+                <Link
+                  href="/account"
+                  className="mt-2 inline-block text-xs text-leaf-300 hover:underline"
+                >
+                  Manage it on your account page →
+                </Link>
+              </div>
+            ) : (
+              <>
+                {own?.status === 'rejected' && (
+                  <div className="mb-4 rounded-xl border border-amber-300/30 bg-amber-300/5 p-4 text-sm text-amber-200">
+                    <p className="font-medium">This review was not accepted.</p>
+                    {own.rejectionReason && (
+                      <p className="mt-1 text-amber-200/80">
+                        {own.rejectionReason}
+                      </p>
+                    )}
+                    <p className="mt-2 text-xs text-amber-200/70">
+                      Your text is still below — edit it and submit again.
+                    </p>
+                  </div>
+                )}
+                <ReviewForm
+                  legacyId={legacyId}
+                  strainName={strainName}
+                  traits={traitOptions}
+                  draft={draft}
+                  ownReview={own}
+                />
+              </>
+            )}
           </div>
         ) : (
           <div className="mt-3 rounded-xl border border-white/10 bg-ink-900 p-6">

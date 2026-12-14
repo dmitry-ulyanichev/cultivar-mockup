@@ -74,6 +74,20 @@ async function decide(
       [opinionId, reviewerUserId]
     );
 
+    // The author is told the outcome. Approval is the end of a wait they may
+    // have forgotten about, and a rejection without a reason reads as a bug.
+    await client.query(
+      `insert into notifications (recipient_profile_id, type, opinion_id, payload, dedupe_key)
+       select o.profile_id, $2::text, o.id,
+              jsonb_build_object('opinionId', o.id, 'decision', $2::text),
+              'review_decision:' || o.id::text || ':' || $2::text
+         from strain_opinions o
+        where o.id = $1
+          and o.profile_id is not null
+       on conflict (dedupe_key) do nothing`,
+      [opinionId, outcome === 'approve' ? 'review_approved' : 'review_rejected']
+    );
+
     await client.query('commit');
     return true;
   } catch (error) {

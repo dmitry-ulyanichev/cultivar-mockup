@@ -1,6 +1,7 @@
 'use client';
 
 import { useActionState, useState } from 'react';
+import Link from 'next/link';
 import { submitReviewAction, type ReviewFormState } from './review-actions';
 
 /**
@@ -22,20 +23,37 @@ interface Props {
     sativaPerceivedPct: number | null;
     likedTraits: string[];
   } | null;
+  /** A rejected review to revise; its answers seed the form. */
+  ownReview?: {
+    rating: number | null;
+    body: string | null;
+    sativaPerceivedPct: number | null;
+    likedTraits: string[];
+  } | null;
 }
 
-export function ReviewForm({ legacyId, strainName, traits, draft }: Props) {
+export function ReviewForm({
+  legacyId,
+  strainName,
+  traits,
+  draft,
+  ownReview,
+}: Props) {
   const [state, formAction, pending] = useActionState(
     submitReviewAction,
     initial
   );
 
-  const [liked, setLiked] = useState<string[]>(draft?.likedTraits ?? []);
+  // A rejected review's own answers are the most specific source, then the
+  // finder draft, then nothing.
+  const [liked, setLiked] = useState<string[]>(
+    ownReview?.likedTraits ?? draft?.likedTraits ?? []
+  );
   // Sativa is the canonical direction everywhere else in the app, so the slider
   // speaks sativa. Opinions store `sativa_perceived_pct` directly; no
   // conversion happens between the UI and the column.
   const [sativa, setSativa] = useState<number>(
-    draft?.sativaPerceivedPct ?? 50
+    ownReview?.sativaPerceivedPct ?? draft?.sativaPerceivedPct ?? 50
   );
 
   const toggle = (key: string) => {
@@ -49,7 +67,10 @@ export function ReviewForm({ legacyId, strainName, traits, draft }: Props) {
   if (state.status === 'submitted') {
     return (
       <div className="rounded-xl border border-leaf-400/30 bg-leaf-400/10 p-6 text-sm text-leaf-200">
-        {state.message}
+        <p>{state.message}</p>
+        <Link href="/account" className="mt-2 inline-block text-xs text-leaf-300 hover:underline">
+          Track it on your account page →
+        </Link>
       </div>
     );
   }
@@ -70,7 +91,7 @@ export function ReviewForm({ legacyId, strainName, traits, draft }: Props) {
             min="1"
             max="5"
             step="1"
-            defaultValue=""
+            defaultValue={ownReview?.rating ?? ''}
             className="w-48 accent-leaf-400"
           />
           <span className="font-mono text-xs text-mist-500">1–5</span>
@@ -96,12 +117,11 @@ export function ReviewForm({ legacyId, strainName, traits, draft }: Props) {
             {sativa}% sativa
           </span>
         </div>
-        {draft?.sativaPerceivedPct !== null &&
-          draft?.sativaPerceivedPct !== undefined && (
-            <p className="mt-1 text-[11px] text-mist-600">
-              Prefilled from your earlier answers — adjust if needed.
-            </p>
-          )}
+        <p className="mt-1 text-[11px] text-mist-600">
+          {draft
+            ? 'Carried over from your finder answers — adjust as needed.'
+            : 'Not sure? Leave it where it looks closest.'}
+        </p>
       </div>
 
       {traits.length > 0 && (
@@ -137,6 +157,7 @@ export function ReviewForm({ legacyId, strainName, traits, draft }: Props) {
         <textarea
           name="body"
           rows={5}
+          defaultValue={ownReview?.body ?? ''}
           placeholder="How did it grow, smell, and feel?"
           className="w-full rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-sm text-mist-100 placeholder:text-mist-600 focus:border-leaf-400/60 focus:outline-none"
         />
@@ -158,7 +179,11 @@ export function ReviewForm({ legacyId, strainName, traits, draft }: Props) {
         disabled={pending}
         className="self-start rounded-lg bg-leaf-400 px-4 py-2.5 text-sm font-semibold text-ink-950 transition-colors hover:bg-leaf-300 disabled:opacity-60"
       >
-        {pending ? 'Submitting…' : 'Submit review'}
+        {pending
+          ? 'Submitting…'
+          : ownReview
+            ? 'Resubmit review'
+            : 'Submit review'}
       </button>
     </form>
   );

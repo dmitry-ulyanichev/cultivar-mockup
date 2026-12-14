@@ -91,6 +91,63 @@ export async function getReviewDraft(
   };
 }
 
+export interface OwnReview {
+  id: string;
+  status: string;
+  rating: number | null;
+  body: string | null;
+  sativaPerceivedPct: number | null;
+  likedTraits: string[];
+  rejectionReason: string | null;
+}
+
+/**
+ * The signed-in user's own review of this strain, whatever its status.
+ *
+ * A rejected review must be revisable. Without this the form comes back blank
+ * and the user retypes everything, or concludes they cannot try again at all.
+ */
+export async function getOwnReview(
+  user: AuthUser,
+  strainId: string
+): Promise<OwnReview | null> {
+  const rows = await query<{
+    id: string;
+    status: string;
+    rating: string | null;
+    body: string | null;
+    sativa_perceived_pct: number | null;
+    ai_verdict: { reason?: string } | null;
+  }>(
+    `select id, status, rating, body, sativa_perceived_pct, ai_verdict
+       from strain_opinions
+      where profile_id = $1
+        and strain_id = $2
+        and deleted_at is null
+      limit 1`,
+    [user.profileId, strainId]
+  );
+
+  const row = rows[0];
+  if (!row) return null;
+
+  const traits = await query<{ trait_key: string }>(
+    `select trait_key from opinion_traits
+      where opinion_id = $1 and sentiment = 'liked'`,
+    [row.id]
+  );
+
+  return {
+    id: row.id,
+    status: row.status,
+    rating: row.rating === null ? null : Number(row.rating),
+    body: row.body,
+    sativaPerceivedPct: row.sativa_perceived_pct,
+    likedTraits: traits.map((trait) => trait.trait_key),
+    rejectionReason: row.ai_verdict?.reason ?? null,
+  };
+}
+
 export async function submitReview(input: ReviewInput): Promise<SubmitResult> {
   const user = await getAuthUser();
   if (!user) return { ok: false, error: 'unauthenticated' };
@@ -103,14 +160,22 @@ export async function submitReview(input: ReviewInput): Promise<SubmitResult> {
   const strainId = strains[0]?.id;
   if (!strainId) return { ok: false, error: 'not_found' };
 
-  const existing = await query<{ id: string }>(
-    `select id from strain_opinions
+  const existing = await query<{ id: string; status: string }>(
+    `select id, status from strain_opinions
       where profile_id = $1 and strain_id = $2 and deleted_at is null
       limit 1`,
     [user.profileId, strainId]
   );
 
-  if (existing.length > 0) return { ok: false, error: 'already_reviewed' };
+  const prior = existing[0];
+
+  // A rejected review is not a verdict on the person; it is a request to try
+  // again. Treat the retry as an edit of the same row: the unique index makes a
+  // second row impossible, and refusing outright would lock the user out of the
+  // strain forever.
+  if (prior && prior.status !== 'rejected') {
+    return { ok: false, error: 'already_reviewed' };
+  }
 
   const verdict = await reviewWithAi({
     body: input.body,
@@ -127,24 +192,61 @@ export async function submitReview(input: ReviewInput): Promise<SubmitResult> {
   try {
     await client.query('begin');
 
-    const opinion = await client.query<{ id: string }>(
-      `insert into strain_opinions (
-         strain_id, profile_id, user_id, origin, status, rating, body,
-         sativa_perceived_pct
-       ) values ($1, $2, $3, 'user', $4, $5, $6, $7)
-       returning id`,
-      [
-        strainId,
-        user.profileId,
-        user.userId,
-        status,
-        input.rating,
-        input.body,
-        input.sativaPerceivedPct,
-      ]
-    );
+    let opinionId: string;
+    let contentVersion: number;
 
-    const opinionId = opinion.rows[0].id;
+    if (prior) {
+      // Resubmission after rejection: update in place and bump the version, so
+      // the moderation history records that this is a revision rather than a
+      // fresh claim about the strain.
+      const updated = await client.query<{ id: string; version: number }>(
+        `update strain_opinions
+            set status = $2,
+                rating = $3,
+                body = $4,
+                sativa_perceived_pct = $5,
+                version = version + 1,
+                ai_verdict = null
+          where id = $1
+          returning id, version`,
+        [
+          prior.id,
+          status,
+          input.rating,
+          input.body,
+          input.sativaPerceivedPct,
+        ]
+      );
+
+      opinionId = updated.rows[0].id;
+      contentVersion = updated.rows[0].version;
+
+      // Traits are replaced, not merged: a resubmission is the author's current
+      // answer, and stale likes from the rejected attempt would otherwise linger.
+      await client.query('delete from opinion_traits where opinion_id = $1', [
+        opinionId,
+      ]);
+    } else {
+      const opinion = await client.query<{ id: string }>(
+        `insert into strain_opinions (
+           strain_id, profile_id, user_id, origin, status, rating, body,
+           sativa_perceived_pct
+         ) values ($1, $2, $3, 'user', $4, $5, $6, $7)
+         returning id`,
+        [
+          strainId,
+          user.profileId,
+          user.userId,
+          status,
+          input.rating,
+          input.body,
+          input.sativaPerceivedPct,
+        ]
+      );
+
+      opinionId = opinion.rows[0].id;
+      contentVersion = 1;
+    }
 
     const valid = await validTraitKeys([
       ...input.likedTraits,
@@ -170,7 +272,7 @@ export async function submitReview(input: ReviewInput): Promise<SubmitResult> {
 
     await recordDecision(client, {
       opinionId,
-      contentVersion: 1,
+      contentVersion,
       verdict,
       trustLevel: 'new',
       status,
@@ -252,6 +354,34 @@ async function recordDecision(
     );
 
     await notifyAdmins(client, args.opinionId);
+  } else if (args.verdict.outcome === 'reject') {
+    // Tell the author why, in their notifications rather than only in the
+    // response that disappears on reload. The reason is also copied onto the
+    // opinion so the account page can explain a rejection without joining.
+    if (args.verdict.reason) {
+      await client.query(
+        `update strain_opinions
+            set ai_verdict = coalesce(ai_verdict, '{}'::jsonb)
+                            || jsonb_build_object('reason', $2::text)
+          where id = $1`,
+        [args.opinionId, args.verdict.reason]
+      );
+    }
+
+    await client.query(
+      `insert into notifications (recipient_profile_id, type, opinion_id, payload, dedupe_key)
+       select o.profile_id, 'review_rejected', o.id,
+              jsonb_build_object(
+                'opinionId', o.id,
+                'reason', coalesce($2::text, 'This review could not be accepted.')
+              ),
+              'review_rejected:' || o.id::text || ':' || o.version::text
+         from strain_opinions o
+        where o.id = $1
+          and o.profile_id is not null
+       on conflict (dedupe_key) do nothing`,
+      [args.opinionId, args.verdict.reason]
+    );
   }
 }
 

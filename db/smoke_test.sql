@@ -25,6 +25,7 @@ declare
   v_oz numeric;
   v_oz_ft2 numeric;
   v_updated timestamptz;
+  v_revision integer;
   v_failures int := 0;
 begin
   insert into users (email, handle) values ('grower@example.com', 'grower') returning id into v_user;
@@ -245,6 +246,31 @@ begin
     v_failures := v_failures + 1; raise warning 'duplicate auth token was allowed';
   exception when unique_violation then null;
   end;
+
+  -- A rejected review may be revised in place; the unique index forbids a
+  -- second row, so resubmission must UPDATE and bump the version.
+  update strain_opinions
+     set status = 'rejected', version = 1
+   where id = v_opinion;
+
+  update strain_opinions
+     set status = 'pending', version = version + 1, body = 'Revised body.'
+   where id = v_opinion
+   returning version into v_revision;
+
+  if v_revision <> 2 then
+    v_failures := v_failures + 1; raise warning 'resubmission did not bump the version';
+  end if;
+
+  begin
+    insert into strain_opinions (strain_id, profile_id, origin, status)
+      values (v_strain, v_profile, 'user', 'pending');
+    v_failures := v_failures + 1; raise warning 'second review row for one user/strain was allowed';
+  exception when unique_violation then null;
+  end;
+
+  --  A notification recipient is never the actor; the author notification for a
+  --  moderation outcome must name the author's own profile (actor is null).
 
   -- A review is pending until a human approves it, and the queue row is
   -- unique per decision so re-queueing cannot duplicate work.
