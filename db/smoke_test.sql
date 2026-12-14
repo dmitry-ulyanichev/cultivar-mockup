@@ -1,0 +1,217 @@
+-- Smoke test: exercises constraints, generated columns, and triggers.
+-- Run against a fresh database seeded with db/schema.sql.
+-- Wrapped in a transaction that rolls back, so it leaves no data behind.
+
+begin;
+
+do $$
+declare
+  v_user uuid;
+  v_profile uuid;
+  v_breeder uuid;
+  v_strain uuid;
+  v_other_strain uuid;
+  v_opinion uuid;
+  v_media uuid;
+  v_reply uuid;
+  v_list uuid;
+  v_curated uuid;
+  v_region uuid;
+  v_merged uuid;
+  v_height_in numeric;
+  v_oz numeric;
+  v_oz_ft2 numeric;
+  v_updated timestamptz;
+  v_failures int := 0;
+begin
+  insert into users (email, handle) values ('grower@example.com', 'grower') returning id into v_user;
+  insert into profiles (user_id, locale, unit_system) values (v_user, 'en', 'imperial') returning id into v_profile;
+  insert into profiles (locale) values ('de') returning id into v_merged;
+
+  insert into breeders (name, slug) values ('Example Seeds', 'example-seeds') returning id into v_breeder;
+
+  insert into strains (breeder_id, name, slug, seed_type, genetics_type, sativa_ratio)
+    values (v_breeder, 'Smoke Test Strain', 'smoke-test-strain', 'Photoperiod', 'Sativa-dominant', 70)
+    returning id into v_strain;
+
+  insert into strains (breeder_id, name, slug)
+    values (v_breeder, 'Smoke Test Other', 'smoke-test-other')
+    returning id into v_other_strain;
+
+  insert into regions (geonames_id, name, country_code, population, centroid_lat, centroid_lon, elevation_m, climate_zone)
+    values (12345, 'Portland', 'US', 652503, 45.5152, -122.6784, 15, 'Csb')
+    returning id into v_region;
+
+  insert into strain_opinions (
+    strain_id, profile_id, user_id, origin, status, rating,
+    body, locale, sativa_perceived_pct, sativa_preferred_pct,
+    environment, grow_difficulty, odor_level,
+    cycle_days, flower_days, harvest_month, harvest_week, mature_at_harvest,
+    mature_height_cm, yield_g_per_plant, yield_g_per_m2,
+    region_id, elevation_m, elevation_source, climate_zone, location_consent_at
+  ) values (
+    v_strain, v_profile, v_user, 'user', 'approved', 4.5,
+    'Great daytime smoke.', 'en', 60, 75,
+    'outdoor', 'easy', 'medium',
+    120, 63, 9, 4, true,
+    120, 500, 400,
+    v_region, 50, 'user', 'Csb', now()
+  ) returning id into v_opinion;
+
+  -- Generated columns
+  select mature_height_in, yield_oz_per_plant, yield_oz_per_ft2
+    into v_height_in, v_oz, v_oz_ft2
+    from strain_opinions where id = v_opinion;
+
+  if round(v_height_in::numeric, 2) <> 47.24 then v_failures := v_failures + 1; raise warning 'height_in=%', v_height_in; end if;
+  if round(v_oz::numeric, 2) <> 17.64 then v_failures := v_failures + 1; raise warning 'oz=%', v_oz; end if;
+  if round(v_oz_ft2::numeric, 2) <> 1.31 then v_failures := v_failures + 1; raise warning 'oz_ft2=%', v_oz_ft2; end if;
+
+  insert into opinion_traits (opinion_id, trait_key, sentiment)
+    values (v_opinion, 'flavor:berries', 'liked'),
+           (v_opinion, 'effect:energetic', 'experienced');
+
+  -- Duplicate trait must fail
+  begin
+    insert into opinion_traits (opinion_id, trait_key, sentiment)
+      values (v_opinion, 'flavor:berries', 'liked');
+    v_failures := v_failures + 1; raise warning 'duplicate opinion_trait was allowed';
+  exception when unique_violation then null;
+  end;
+
+  -- One opinion per user per strain
+  begin
+    insert into strain_opinions (strain_id, profile_id, user_id, origin, status)
+      values (v_strain, v_profile, v_user, 'user', 'draft');
+    v_failures := v_failures + 1; raise warning 'duplicate user opinion was allowed';
+  exception when unique_violation then null;
+  end;
+
+  -- user origin requires profile
+  begin
+    insert into strain_opinions (strain_id, origin, status)
+      values (v_strain, 'user', 'draft');
+    v_failures := v_failures + 1; raise warning 'user opinion without profile was allowed';
+  exception when check_violation then null;
+  end;
+
+  -- region requires outdoor/greenhouse
+  begin
+    insert into strain_opinions (strain_id, origin, status, environment, region_id)
+      values (v_strain, 'legacy', 'approved', 'indoor', v_region);
+    v_failures := v_failures + 1; raise warning 'indoor opinion with region was allowed';
+  exception when check_violation then null;
+  end;
+
+  insert into opinion_media (opinion_id, type, url, stage, status)
+    values (v_opinion, 'image', 'https://cdn.example/photo.jpg', 'flower', 'approved')
+    returning id into v_media;
+
+  insert into ranking_lists (owner_profile_id, slug, title, principal, is_public, state, moderation_status)
+    values (v_profile, 'my-best', 'My Best', true, true, 'published', 'approved')
+    returning id into v_list;
+
+  -- Only one principal ranking per owner
+  begin
+    insert into ranking_lists (owner_profile_id, title, principal)
+      values (v_profile, 'Second Principal', true);
+    v_failures := v_failures + 1; raise warning 'second principal ranking was allowed';
+  exception when unique_violation then null;
+  end;
+
+  -- Public list requires slug
+  begin
+    insert into ranking_lists (owner_profile_id, title, is_public)
+      values (v_profile, 'Public Without Slug', true);
+    v_failures := v_failures + 1; raise warning 'public ranking without slug was allowed';
+  exception when check_violation then null;
+  end;
+
+  insert into ranking_items (list_id, strain_id, tier, position, confirmed_at)
+    values (v_list, v_strain, 'S', 1, now());
+
+  insert into finder_sessions (profile_id, reference_strain_id, display_order)
+    values (v_profile, v_strain, '["flavor","effects"]'::jsonb);
+
+  insert into finder_drafts (profile_id, strain_id, sativa_perceived_pct)
+    values (v_profile, v_strain, 60);
+
+  insert into opinion_replies (opinion_id, author_profile_id, depth, body)
+    values (v_opinion, v_profile, 1, 'Thanks for the report.')
+    returning id into v_reply;
+
+  -- Depth 2 requires a parent
+  begin
+    insert into opinion_replies (opinion_id, author_profile_id, depth, body)
+      values (v_opinion, v_profile, 2, 'Orphan reply');
+    v_failures := v_failures + 1; raise warning 'depth-2 reply without parent was allowed';
+  exception when check_violation then null;
+  end;
+
+  insert into opinion_replies (opinion_id, author_profile_id, parent_reply_id, depth, body)
+    values (v_opinion, v_profile, v_reply, 2, 'Nested reply.');
+
+  insert into likes (actor_profile_id, opinion_id) values (v_profile, v_opinion);
+  insert into likes (actor_profile_id, reply_id) values (v_profile, v_reply);
+
+  -- Like targeting both opinion and reply must fail
+  begin
+    insert into likes (actor_profile_id, opinion_id, reply_id) values (v_profile, v_opinion, v_reply);
+    v_failures := v_failures + 1; raise warning 'like with two targets was allowed';
+  exception when check_violation then null;
+  end;
+
+  -- Duplicate like must fail
+  begin
+    insert into likes (actor_profile_id, opinion_id) values (v_profile, v_opinion);
+    v_failures := v_failures + 1; raise warning 'duplicate like was allowed';
+  exception when unique_violation then null;
+  end;
+
+  insert into notifications (recipient_profile_id, actor_profile_id, type, opinion_id, dedupe_key)
+    values (v_profile, v_merged, 'like_opinion', v_opinion, 'like:opinion:' || v_opinion || ':' || v_merged);
+
+  -- Self-like notification must fail
+  begin
+    insert into notifications (recipient_profile_id, actor_profile_id, type)
+      values (v_profile, v_profile, 'self');
+    v_failures := v_failures + 1; raise warning 'self-notification was allowed';
+  exception when check_violation then null;
+  end;
+
+  insert into curated_lists (slug, source_locale, title, is_published, published_at)
+    values ('most-viewed', 'en', 'Most Viewed', true, now())
+    returning id into v_curated;
+
+  insert into curated_list_items (list_id, strain_id, position) values (v_curated, v_strain, 1);
+
+  insert into content_translations (entity_type, entity_id, field, locale, value, source)
+    values ('curated_list', v_curated, 'title', 'de', 'Am häufigsten angesehen', 'human');
+
+  insert into events (profile_id, type, occurred_at, strain_id, curated_list_id)
+    values (v_profile, 'strain_viewed', now(), v_strain, v_curated);
+
+  -- updated_at trigger
+  update strain_opinions set body = 'Updated body.' where id = v_opinion;
+  select updated_at into v_updated from strain_opinions where id = v_opinion;
+  if v_updated <= now() - interval '1 second' then
+    v_failures := v_failures + 1; raise warning 'updated_at trigger did not fire';
+  end if;
+
+  -- Profile merge is allowed; self-merge is not
+  update profiles set merged_into_profile_id = v_profile where id = v_merged;
+  begin
+    update profiles set merged_into_profile_id = id where id = v_profile;
+    v_failures := v_failures + 1; raise warning 'self-merge was allowed';
+  exception when check_violation then null;
+  end;
+
+  if v_failures > 0 then
+    raise exception 'smoke test failed with % failure(s)', v_failures;
+  end if;
+
+  raise notice 'smoke test passed';
+end;
+$$;
+
+rollback;
