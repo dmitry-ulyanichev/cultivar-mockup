@@ -18,6 +18,8 @@ declare
   v_curated uuid;
   v_region uuid;
   v_merged uuid;
+  v_app_session uuid;
+  v_run uuid;
   v_height_in numeric;
   v_oz numeric;
   v_oz_ft2 numeric;
@@ -132,6 +134,78 @@ begin
 
   insert into finder_sessions (profile_id, reference_strain_id, display_order)
     values (v_profile, v_strain, '["flavor","effects"]'::jsonb);
+
+  -- An active finder run is unique per application session, but ended runs and
+  -- run-less sessions must not collide.
+  begin
+    insert into sessions (profile_id, entry_surface)
+      values (v_profile, 'finder') returning id into v_app_session;
+
+    insert into finder_sessions (profile_id, app_session_id, display_order)
+      values (v_profile, v_app_session, '[]'::jsonb)
+      returning id into v_run;
+
+    begin
+      insert into finder_sessions (profile_id, app_session_id, display_order)
+        values (v_profile, v_app_session, '[]'::jsonb);
+      v_failures := v_failures + 1; raise warning 'two active runs per app session were allowed';
+    exception when unique_violation then null;
+    end;
+
+    -- Once the run ends, a new one may start in the same application session.
+    update finder_sessions set completed_at = now() where id = v_run;
+    insert into finder_sessions (profile_id, app_session_id, display_order)
+      values (v_profile, v_app_session, '[]'::jsonb);
+
+    -- Only one active criterion per trait per run.
+    insert into finder_criteria (session_id, trait_key, criterion_values, selection_rank)
+      values (v_run, 'flavor', '{"values":["mint"]}'::jsonb, 0);
+    begin
+      insert into finder_criteria (session_id, trait_key, criterion_values, selection_rank)
+        values (v_run, 'flavor', '{"values":["pine"]}'::jsonb, 1);
+      v_failures := v_failures + 1; raise warning 'duplicate active criterion was allowed';
+    exception when unique_violation then null;
+    end;
+
+    -- A removed criterion may be re-added.
+    update finder_criteria set removed_at = now()
+      where session_id = v_run and trait_key = 'flavor';
+    insert into finder_criteria (session_id, trait_key, criterion_values, selection_rank)
+      values (v_run, 'flavor', '{"values":["pine"]}'::jsonb, 1);
+
+    -- One apply may emit several events; the apply id deduplicates per trait.
+    insert into events (profile_id, session_id, finder_session_id, type, occurred_at, trait_key, payload)
+      values (v_profile, v_app_session, v_run, 'finder_criterion_added', now(), 'flavor',
+              '{"applyId":"a1","values":["pine"]}'::jsonb);
+    begin
+      insert into events (profile_id, session_id, finder_session_id, type, occurred_at, trait_key, payload)
+        values (v_profile, v_app_session, v_run, 'finder_criterion_added', now(), 'flavor',
+                '{"applyId":"a1","values":["pine"]}'::jsonb);
+      v_failures := v_failures + 1; raise warning 'duplicate finder event for one apply was allowed';
+    exception when unique_violation then null;
+    end;
+
+    -- A different apply for the same trait is a legitimate new event.
+    insert into events (profile_id, session_id, finder_session_id, type, occurred_at, trait_key, payload)
+      values (v_profile, v_app_session, v_run, 'finder_criterion_added', now(), 'flavor',
+              '{"applyId":"a2","values":["pine"]}'::jsonb);
+
+    -- Trait-less events are unique per apply even though trait_key is null.
+    insert into events (profile_id, session_id, finder_session_id, type, occurred_at, payload)
+      values (v_profile, v_app_session, v_run, 'finder_started', now(), '{"applyId":"a1"}'::jsonb);
+    begin
+      insert into events (profile_id, session_id, finder_session_id, type, occurred_at, payload)
+        values (v_profile, v_app_session, v_run, 'finder_started', now(), '{"applyId":"a1"}'::jsonb);
+      v_failures := v_failures + 1; raise warning 'duplicate trait-less finder event was allowed';
+    exception when unique_violation then null;
+    end;
+
+    -- Events without an apply id are not deduplicated (the partial index skips them).
+    insert into events (profile_id, session_id, finder_session_id, type, occurred_at)
+      values (v_profile, v_app_session, v_run, 'finder_reset', now());
+    insert into events (profile_id, session_id, finder_session_id, type, occurred_at)
+      values (v_profile, v_app_session, v_run, 'finder_reset', now());
+  end;
 
   insert into finder_drafts (profile_id, strain_id, sativa_perceived_pct)
     values (v_profile, v_strain, 60);

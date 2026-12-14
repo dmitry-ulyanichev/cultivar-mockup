@@ -14,6 +14,32 @@ import type { Criterion, TraitType } from '@/lib/finder/scoring';
  * would force this component out of the prerendered shell).
  */
 
+/**
+ * Reports the applied selection so the server can diff it against the run's
+ * stored criteria and emit finder events.
+ *
+ * Fire-and-forget: navigation must not wait on telemetry, and a failed report
+ * costs one behavioral data point, not the user's results. `applyId` is minted
+ * per call so a double submit is deduplicated server-side; `keepalive` lets the
+ * request survive the navigation that follows.
+ */
+function reportApply(draft: Record<string, string[] | undefined>) {
+  const criteria = Object.entries(draft)
+    .map(([type, values]) => ({ type, values: (values ?? []).filter(Boolean) }))
+    .filter((criterion) => criterion.values.length > 0);
+
+  void fetch('/api/finder', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      type: 'finder_apply',
+      applyId: crypto.randomUUID(),
+      criteria,
+    }),
+    keepalive: true,
+  }).catch(() => {});
+}
+
 export function FinderForm({ criteria }: { criteria: Criterion[] }) {
   const router = useRouter();
 
@@ -49,12 +75,16 @@ export function FinderForm({ criteria }: { criteria: Criterion[] }) {
   };
 
   const apply = () => {
+    reportApply(draft);
     const query = buildFinderQuery(draft);
     router.push(query ? `/finder?${query}` : '/finder');
   };
 
   const reset = () => {
     setDraft({});
+    // An empty set is how the server learns the run ended. It needs to know:
+    // the next Apply starts a fresh run with clean selection ranks.
+    reportApply({});
     router.push('/finder');
   };
 

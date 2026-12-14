@@ -1,15 +1,13 @@
 import 'server-only';
 import { getPool } from './db';
 
-export type EventType =
-  | 'strain_viewed'
-  | 'reference_selected'
-  | 'finder_started'
-  | 'finder_criterion_added'
-  | 'finder_criterion_updated'
-  | 'finder_criterion_removed'
-  | 'finder_completed'
-  | 'finder_reset';
+export type EventType = 'strain_viewed';
+
+/**
+ * Finder events are written by `lib/finder/record.ts`, which owns the run-level
+ * diff and the idempotency rules for their shapes. They are not routed through
+ * `recordEngagement`: a finder Apply carries criteria, not engagement.
+ */
 
 export interface EngagementPayload {
   dwellMs?: number;
