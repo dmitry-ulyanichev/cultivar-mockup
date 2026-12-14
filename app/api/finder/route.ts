@@ -23,6 +23,11 @@ const finderApplySchema = z.object({
   type: z.literal('finder_apply'),
   /** Idempotency key so a retried submit cannot duplicate events. */
   applyId: z.string().uuid(),
+  /**
+   * Strain the user named as a starting point. It makes the run a reference
+   * run, which also creates an opinion draft from the selected traits.
+   */
+  referenceStrainId: z.string().uuid().nullable().optional(),
   criteria: z
     .array(
       z.object({
@@ -90,6 +95,7 @@ export async function POST(request: Request) {
     sessionId: session.id,
     applyId: event.applyId,
     criteria,
+    referenceStrainId: event.referenceStrainId ?? null,
   });
 
   return NextResponse.json(result, { status: 200 });

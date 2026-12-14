@@ -62,8 +62,14 @@ async function loadProfiles(): Promise<StrainProfile[]> {
   }));
 }
 
-export async function runFinder(criteria: Criterion[]) {
-  if (criteria.length === 0) return [];
+export async function runFinder(
+  criteria: Criterion[],
+  referenceStrainId?: string | null
+) {
+  if (criteria.length === 0 && !referenceStrainId) return [];
   const profiles = await loadProfiles();
-  return rankMatches(profiles, criteria);
+  const reference = referenceStrainId
+    ? profiles.find((profile) => profile.id === referenceStrainId)
+    : undefined;
+  return rankMatches(profiles, criteria, reference);
 }

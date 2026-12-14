@@ -28,6 +28,13 @@ export interface RecordFinderApplyArgs {
   /** Client-generated idempotency key for this Apply. */
   applyId: string;
   criteria: Criterion[];
+  /**
+   * Strain the user named as a starting point, or null for a from-scratch run.
+   *
+   * A reference run also creates an opinion draft, because the criteria the user
+   * picks in this mode are answers about *that strain*, not only search filters.
+   */
+  referenceStrainId?: string | null;
 }
 
 export interface FinderApplyResult {
@@ -37,6 +44,8 @@ export interface FinderApplyResult {
   updated: number;
   removed: number;
   reset: boolean;
+  /** Set when this run is about a reference strain. */
+  draftId: string | null;
 }
 
 interface SessionRow {
@@ -53,7 +62,7 @@ type FinderEventType =
 export async function recordFinderApply(
   args: RecordFinderApplyArgs
 ): Promise<FinderApplyResult> {
-  const { profileId, sessionId, applyId, criteria } = args;
+  const { profileId, sessionId, applyId, criteria, referenceStrainId } = args;
   const client = await getPool().connect();
 
   try {
@@ -62,10 +71,11 @@ export async function recordFinderApply(
     // Lock the active run for the duration of the diff so two concurrent
     // Applies in the same browser cannot both read the same "previous" state
     // and emit contradictory events. An empty Apply with no run is not a finder
-    // use at all, so it must not create one.
+    // use at all, so it must not create one — unless the user named a reference
+    // strain, which is itself the start of a run.
     const activeRun = await lockActiveRun(client, sessionId);
 
-    if (!activeRun && criteria.length === 0) {
+    if (!activeRun && criteria.length === 0 && !referenceStrainId) {
       await client.query('commit');
       return idle();
     }
@@ -82,13 +92,15 @@ export async function recordFinderApply(
       // first-Apply race: the partial unique index lets one insert win, and the
       // loser adopts the winner's run instead of erroring.
       const created = await client.query<SessionRow>(
-        `insert into finder_sessions (profile_id, app_session_id, display_order)
-         values ($1, $2, $3::jsonb)
+        `insert into finder_sessions (
+           profile_id, app_session_id, reference_strain_id, display_order
+         ) values ($1, $2, $3, $4::jsonb)
          on conflict do nothing
          returning id`,
         [
           profileId,
           sessionId,
+          referenceStrainId ?? null,
           // The order the pills are rendered in, so selection_rank can later be
           // compared against a stable baseline rather than against itself.
           JSON.stringify(Object.keys(FINDER_OPTIONS)),
@@ -108,6 +120,26 @@ export async function recordFinderApply(
         await client.query('commit');
         return idle();
       }
+    }
+
+    // A named reference strain is recorded on the run and, when present, turns
+    // criteria into opinion answers via a draft.
+    let draftId: string | null = null;
+
+    if (referenceStrainId) {
+      draftId = await ensureDraft(
+        client,
+        profileId,
+        referenceStrainId
+      );
+
+      await client.query(
+        `update finder_sessions
+            set reference_strain_id = coalesce(reference_strain_id, $2),
+                finder_draft_id = coalesce(finder_draft_id, $3)
+          where id = $1`,
+        [finderSessionId, referenceStrainId, draftId]
+      );
     }
 
     const previous = await loadActiveCriteria(client, finderSessionId);
@@ -145,7 +177,7 @@ export async function recordFinderApply(
       // Re-applying an unchanged selection: the run still exists, and a repeated
       // submit must not manufacture events. Commit to release the lock.
       await client.query('commit');
-      return { ...idle(), finderSessionId, started };
+      return { ...idle(), finderSessionId, started, draftId };
     }
 
     if (isReset) {
@@ -186,6 +218,7 @@ export async function recordFinderApply(
         updated: 0,
         removed: diff.removed.length,
         reset: true,
+        draftId,
       };
     }
 
@@ -223,6 +256,15 @@ export async function recordFinderApply(
         change.traitKey,
         valueDelta([], change.values).added
       );
+
+      if (draftId) {
+        await recordDraftTraits(
+          client,
+          draftId,
+          change.traitKey,
+          valueDelta([], change.values).added
+        );
+      }
     }
 
     for (const change of diff.updated) {
@@ -262,6 +304,15 @@ export async function recordFinderApply(
         change.traitKey,
         valueDelta(previousValues, change.values).added
       );
+
+      if (draftId) {
+        await recordDraftTraits(
+          client,
+          draftId,
+          change.traitKey,
+          valueDelta(previousValues, change.values).added
+        );
+      }
     }
 
     for (const change of diff.removed) {
@@ -297,6 +348,7 @@ export async function recordFinderApply(
       updated: diff.updated.length,
       removed: diff.removed.length,
       reset: false,
+      draftId,
     };
   } catch (error) {
     await client.query('rollback');
@@ -314,7 +366,91 @@ function idle(): FinderApplyResult {
     updated: 0,
     removed: 0,
     reset: false,
+    draftId: null,
   };
+}
+
+/**
+ * Ensures a draft exists for this user and strain, and stamps it as active.
+ *
+ * Drafts are unique per (profile, strain), so a second run against the same
+ * strain reuses the row rather than fragmenting answers across runs. An already
+ * promoted draft is left alone: those answers became an opinion, and
+ * overwriting them would silently edit a published review.
+ */
+async function ensureDraft(
+  client: PoolClient,
+  profileId: string,
+  strainId: string
+): Promise<string | null> {
+  const existing = await client.query<{ id: string; promoted: boolean }>(
+    `select id, promoted_opinion_id is not null as promoted
+       from finder_drafts
+      where profile_id = $1 and strain_id = $2
+      limit 1
+      for update`,
+    [profileId, strainId]
+  );
+
+  const row = existing.rows[0];
+
+  if (row) {
+    if (row.promoted) return null;
+
+    await client.query(
+      `update finder_drafts set last_run_at = now() where id = $1`,
+      [row.id]
+    );
+
+    return row.id;
+  }
+
+  const created = await client.query<{ id: string }>(
+    `insert into finder_drafts (profile_id, strain_id, last_run_at)
+     values ($1, $2, now())
+     on conflict (profile_id, strain_id) do nothing
+     returning id`,
+    [profileId, strainId]
+  );
+
+  if (created.rows.length > 0) return created.rows[0].id;
+
+  // Lost a race to another Apply; adopt the row it created.
+  const adopted = await client.query<{ id: string }>(
+    `select id from finder_drafts where profile_id = $1 and strain_id = $2`,
+    [profileId, strainId]
+  );
+
+  return adopted.rows[0]?.id ?? null;
+}
+
+/**
+ * Mirrors a criterion selection into the draft as liked traits.
+ *
+ * This is what distinguishes a reference run from a plain filter: the same pill
+ * is both a search criterion and an answer to "what did you like about this
+ * strain?". Only traits with a canonical key can be recorded — the grow-side
+ * questions have no trait vocabulary, so they stay search-only.
+ *
+ * Additions only. Removing a pill edits the current search; it does not retract
+ * an answer already given, and the events retain the full history either way.
+ */
+async function recordDraftTraits(
+  client: PoolClient,
+  draftId: string,
+  criterionType: string,
+  addedValues: string[]
+): Promise<void> {
+  if (addedValues.length === 0) return;
+
+  for (const traitKey of traitKeysFor(criterionType, addedValues)) {
+    await client.query(
+      `insert into finder_draft_traits (draft_id, trait_key, sentiment)
+       values ($1, $2, 'liked')
+       on conflict (draft_id, trait_key, sentiment) do nothing`,
+      [draftId, traitKey]
+    );
+  }
 }
 
 /**

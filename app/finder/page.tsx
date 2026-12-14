@@ -1,18 +1,18 @@
 import { Suspense } from 'react';
-import { FinderForm } from './finder-form';
-import { FinderResults } from './finder-results';
 import { parseCriteria } from '@/lib/finder/options';
+import { getFinderCandidates } from '@/lib/finder/candidates';
+import { ConversationalFinder } from './conversational-finder';
 
 /**
  * The finder.
  *
- * Criteria live in the URL, which makes every result set shareable and
- * bookmarkable. Ranking happens on the server from those criteria; the client
- * never computes a match.
+ * Criteria and the reference strain live in the URL so a result set stays
+ * shareable, but ranking happens on the client so the conversational UI can
+ * re-rank on every pill tap. The server ships the catalog and reads the initial
+ * state; it is not consulted for scoring.
  *
- * With Cache Components enabled, `searchParams` is request-time data and must
- * be read inside Suspense. The heading is part of the static shell; the form
- * and results stream in together so the selected pills match the results.
+ * With Cache Components enabled, `searchParams` is request-time data and must be
+ * read inside Suspense. The heading is part of the static shell.
  */
 
 type SearchParams = Record<string, string | string[] | undefined>;
@@ -23,7 +23,7 @@ export const metadata = {
 
 function WorkspaceSkeleton() {
   return (
-    <div className="grid gap-10 lg:grid-cols-[22rem_1fr]">
+    <div className="grid gap-10 lg:grid-cols-[24rem_1fr]">
       <div className="h-96 animate-pulse rounded-xl border border-white/10 bg-ink-900" />
       <div className="flex flex-col gap-3">
         {[0, 1, 2, 3].map((index) => (
@@ -45,13 +45,20 @@ async function FinderWorkspace({
   const params = await searchParams;
   const criteria = parseCriteria(params);
 
+  const referenceParam = params.ref;
+  const referenceId =
+    typeof referenceParam === 'string' && referenceParam.length > 0
+      ? referenceParam
+      : null;
+
+  const candidates = await getFinderCandidates();
+
   return (
-    <div className="grid gap-10 lg:grid-cols-[22rem_1fr]">
-      <FinderForm criteria={criteria} />
-      <section aria-live="polite" className="min-w-0">
-        <FinderResults criteria={criteria} />
-      </section>
-    </div>
+    <ConversationalFinder
+      candidates={candidates}
+      initialCriteria={criteria}
+      initialReferenceId={referenceId}
+    />
   );
 }
 
@@ -70,8 +77,8 @@ export default function FinderPage({
           Tell us what matters
         </h1>
         <p className="mt-3 text-mist-400">
-          Choose any combination of traits. Results follow your choices exactly;
-          nothing is reordered behind your back.
+          Name a strain you already know, or skip straight to the traits. Results
+          follow your choices exactly; nothing is reordered behind your back.
         </p>
       </header>
 

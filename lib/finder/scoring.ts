@@ -10,6 +10,8 @@
  * here as named constants so they can be retuned with evidence.
  */
 
+import { strainSimilarity } from './similarity';
+
 export type TraitType =
   | 'flavor'
   | 'effects'
@@ -190,30 +192,53 @@ export function toMatchPercent(average: number): number {
 /**
  * Ranks candidates by the mean of their per-criterion scores.
  *
- * Criteria are unweighted in this slice. Weighting by the user's revealed
- * priority (profile_category_priority) is a later increment, and must stay
+ * When a reference strain is supplied the ranking blends two signals: the
+ * criteria the user chose, and intrinsic similarity to the reference. Explicit
+ * criteria dominate (65/35), so answering questions narrows the field while the
+ * reference still shapes what surfaces. A reference run with no criteria ranks
+ * purely by similarity — naming a strain is itself a preference.
+ *
+ * Criteria are unweighted within the criteria half. Weighting by revealed
+ * priority (profile_category_priority) is a later increment and must stay
  * explainable when it arrives.
  */
 export function rankMatches(
   profiles: StrainProfile[],
-  criteria: Criterion[]
+  criteria: Criterion[],
+  reference?: StrainProfile
 ): MatchResult[] {
-  if (criteria.length === 0) return [];
+  if (criteria.length === 0 && !reference) return [];
 
-  return profiles
+  const candidates = reference
+    ? profiles.filter((profile) => profile.id !== reference.id)
+    : profiles;
+
+  return candidates
     .map((profile) => {
       const traitScores: Partial<Record<TraitType, number>> = {};
-      let sum = 0;
+      let criteriaAverage = 0;
 
       for (const criterion of criteria) {
         const score = scoreCriterion(profile, criterion);
         traitScores[criterion.type] = score;
-        sum += score;
+        criteriaAverage += score;
+      }
+
+      if (criteria.length > 0) criteriaAverage /= criteria.length;
+
+      let combined: number;
+
+      if (!reference) {
+        combined = criteriaAverage;
+      } else if (criteria.length === 0) {
+        combined = strainSimilarity(reference, profile);
+      } else {
+        combined = criteriaAverage * 0.65 + strainSimilarity(reference, profile) * 0.35;
       }
 
       return {
         strainId: profile.id,
-        matchPercent: toMatchPercent(sum / criteria.length),
+        matchPercent: toMatchPercent(combined),
         traitScores,
       };
     })

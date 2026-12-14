@@ -59,7 +59,10 @@ export function StrainViewTracker({ strainId, source }: Props) {
     maxScroll.current = 0;
     clicks.current = 0;
     flushed.current = false;
-    viewId.current = crypto.randomUUID();
+    // The view id is generated on first flush rather than here. Calling
+    // crypto.randomUUID() during render-adjacent setup trips Next 16's
+    // prerender check for unstable values on cached strain pages.
+    viewId.current = '';
 
     const onScroll = () => {
       const doc = document.documentElement;
@@ -77,10 +80,14 @@ export function StrainViewTracker({ strainId, source }: Props) {
       if (flushed.current) return;
       flushed.current = true;
 
+      // Minted here, inside an event handler, so prerendering never sees it.
+      const id = viewId.current || crypto.randomUUID();
+      viewId.current = id;
+
       beacon({
         type: 'strain_viewed',
         strainId: strainId ?? null,
-        viewId: viewId.current,
+        viewId: id,
         dwellMs: Math.max(0, Date.now() - startedAt.current),
         maxScrollPct: maxScroll.current,
         clickCount: clicks.current,
