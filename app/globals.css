@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink-950: #0d0f12;
+  --color-ink-900: #12151a;
+  --color-ink-850: #161a20;
+  --color-ink-800: #1c2026;
+  --color-ink-700: #252b34;
+  --color-mist-50: #f3f5f8;
+  --color-mist-300: #d8dee6;
+  --color-mist-400: #a5aeb9;
+  --color-mist-500: #8b95a1;
+  --color-mist-600: #7d8793;
+  --color-leaf-300: #6ee7b7;
+  --color-leaf-400: #34d399;
+
+  --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: var(--color-ink-950);
+    color: var(--color-mist-50);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background-color: rgb(52 211 153 / 0.25);
+    color: var(--color-leaf-300);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-leaf-400);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
