@@ -20,6 +20,7 @@ declare
   v_merged uuid;
   v_app_session uuid;
   v_run uuid;
+  v_auth_session uuid;
   v_height_in numeric;
   v_oz numeric;
   v_oz_ft2 numeric;
@@ -224,6 +225,56 @@ begin
        where profile_id = v_profile and trait_key = 'flavor:pine') <> 2 then
     v_failures := v_failures + 1; raise warning 'trait affinity did not accumulate';
   end if;
+
+  -- Auth sessions: expiry must be in the future, and a session belongs to the
+  -- user and profile it was issued for.
+  begin
+    insert into auth_sessions (user_id, profile_id, token_hash, expires_at)
+      values (v_user, v_profile, 'expired-token', now() - interval '1 day');
+    v_failures := v_failures + 1; raise warning 'auth session with past expiry was allowed';
+  exception when check_violation then null;
+  end;
+
+  insert into auth_sessions (user_id, profile_id, token_hash, expires_at)
+    values (v_user, v_profile, 'live-token', now() + interval '30 days')
+    returning id into v_auth_session;
+
+  begin
+    insert into auth_sessions (user_id, profile_id, token_hash, expires_at)
+      values (v_user, v_profile, 'live-token', now() + interval '30 days');
+    v_failures := v_failures + 1; raise warning 'duplicate auth token was allowed';
+  exception when unique_violation then null;
+  end;
+
+  -- A review is pending until a human approves it, and the queue row is
+  -- unique per decision so re-queueing cannot duplicate work.
+  update strain_opinions set status = 'pending' where id = v_opinion;
+  insert into moderation_decisions (
+    target_type, target_id, content_version, trust_level_at_submission,
+    decision, decision_source
+  ) values ('opinion', v_opinion, 1, 'new', 'approve', 'ai_auto');
+
+  insert into moderation_queue (target_type, target_id, reason)
+    values ('opinion', v_opinion, 'ai_accepted_awaiting_human');
+
+  -- Approving stamps approved_at; a second approval must not move it.
+  update strain_opinions set status = 'approved', approved_at = now()
+    where id = v_opinion;
+  select approved_at into v_updated from strain_opinions where id = v_opinion;
+  update strain_opinions set status = 'approved'
+    where id = v_opinion and status = 'pending';
+  if (select approved_at from strain_opinions where id = v_opinion) <> v_updated then
+    v_failures := v_failures + 1; raise warning 're-approval moved approved_at';
+  end if;
+
+  -- Admins are the only recipients of review notifications; self-notification
+  -- is rejected by the table's own check.
+  begin
+    insert into notifications (recipient_profile_id, actor_profile_id, type)
+      values (v_profile, v_profile, 'self');
+    v_failures := v_failures + 1; raise warning 'self-notification was allowed';
+  exception when check_violation then null;
+  end;
 
   insert into finder_drafts (profile_id, strain_id, sativa_perceived_pct)
     values (v_profile, v_strain, 60);

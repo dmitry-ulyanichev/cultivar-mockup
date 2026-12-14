@@ -4,6 +4,10 @@ import Link from 'next/link';
 import { query } from '@/lib/db';
 import { getCachedStrain, getCachedStrainTraits } from '@/lib/catalog-cache';
 import { StrainViewTracker } from '@/components/strain-view-tracker';
+import { getAuthUser } from '@/lib/auth';
+import { getReviewDraft } from '@/lib/reviews';
+import { getApprovedReviews } from '@/lib/reviews-read';
+import { ReviewForm } from './review-form';
 
 export async function generateStaticParams() {
   const rows = await query<{ legacy_id: string }>(
@@ -53,6 +57,129 @@ function StrainSkeleton() {
  * what keeps the route's App Shell reusable across strain links. The page
  * itself never awaits `params`.
  */
+/**
+ * Reviews section.
+ *
+ * Split out so the auth cookie and the per-user draft are read inside Suspendable
+ * territory, keeping the strain's static shell cacheable. The approved-review
+ * list is public and cached; the form depends on who is signed in.
+ */
+async function ReviewsSection({
+  strainId,
+  strainName,
+  legacyId,
+}: {
+  strainId: string;
+  strainName: string;
+  legacyId: string;
+}) {
+  const [user, reviews, traits] = await Promise.all([
+    getAuthUser(),
+    getApprovedReviews(strainId),
+    getCachedStrainTraits(strainId, 24),
+  ]);
+
+  const draft = user ? await getReviewDraft(user, strainId) : null;
+
+  const traitOptions = traits.map((trait) => ({
+    traitKey: trait.traitKey,
+    label: trait.traitKey.split(':')[1] ?? trait.traitKey,
+  }));
+
+  return (
+    <section className="mt-14" id="reviews">
+      <h2 className="text-xs font-medium uppercase tracking-wider text-mist-500">
+        Community reviews
+      </h2>
+
+      {reviews.length === 0 ? (
+        <p className="mt-3 rounded-xl border border-dashed border-white/15 p-6 text-sm text-mist-500">
+          No approved reviews yet. Yours could be the first.
+        </p>
+      ) : (
+        <ul className="mt-4 flex flex-col gap-3">
+          {reviews.map((review) => (
+            <li
+              key={review.id}
+              className="rounded-xl border border-white/10 bg-ink-900 p-5"
+            >
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <span className="text-sm font-medium text-mist-200">
+                  {review.handle}
+                </span>
+                {review.rating !== null && (
+                  <span className="font-mono text-xs text-leaf-300">
+                    {review.rating.toFixed(1)} / 5
+                  </span>
+                )}
+              </div>
+              {review.sativaPerceivedPct !== null && (
+                <p className="mt-1 font-mono text-[11px] text-mist-600">
+                  {review.sativaPerceivedPct}% sativa
+                </p>
+              )}
+              {review.body && (
+                <p className="mt-3 whitespace-pre-line text-sm text-mist-300">
+                  {review.body}
+                </p>
+              )}
+              {review.likedTraits.length > 0 && (
+                <ul className="mt-3 flex flex-wrap gap-1.5">
+                  {review.likedTraits.map((key) => (
+                    <li
+                      key={key}
+                      className="rounded border border-leaf-400/25 bg-leaf-400/10 px-2 py-0.5 text-[11px] text-leaf-300"
+                    >
+                      {key.split(':')[1] ?? key}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="mt-10">
+        <h3 className="text-xs font-medium uppercase tracking-wider text-mist-500">
+          Write a review
+        </h3>
+
+        {user ? (
+          <div className="mt-3">
+            <ReviewForm
+              legacyId={legacyId}
+              strainName={strainName}
+              traits={traitOptions}
+              draft={draft}
+            />
+          </div>
+        ) : (
+          <div className="mt-3 rounded-xl border border-white/10 bg-ink-900 p-6">
+            <p className="text-sm text-mist-400">
+              Reviews, likes, and replies need an account.
+            </p>
+            <div className="mt-3 flex items-center gap-3 text-sm">
+              <Link
+                href="/auth/register"
+                className="rounded-lg bg-leaf-400 px-4 py-2 font-semibold text-ink-950 hover:bg-leaf-300"
+              >
+                Create an account
+              </Link>
+              <Link href="/auth/login" className="text-mist-400 hover:text-mist-100">
+                Sign in
+              </Link>
+            </div>
+            <p className="mt-3 text-xs text-mist-600">
+              Your finder answers are kept and will prefill the form.
+            </p>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 async function StrainContent({
   params,
 }: {
@@ -175,6 +302,18 @@ async function StrainContent({
           </ul>
         </section>
       )}
+
+      <Suspense
+        fallback={
+          <div className="mt-14 h-48 animate-pulse rounded-xl bg-white/5" />
+        }
+      >
+        <ReviewsSection
+          strainId={strain.id}
+          strainName={strain.name}
+          legacyId={legacyId}
+        />
+      </Suspense>
     </>
   );
 }

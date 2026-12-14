@@ -27,8 +27,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               <Link href="/finder" className="hover:text-mist-100">
                 Seed finder
               </Link>
-              <Link href="/health" className="hover:text-mist-100">
-                Health
+              <Link href="/account" className="hover:text-mist-100">
+                Account
               </Link>
             </div>
           </nav>
