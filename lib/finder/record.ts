@@ -4,6 +4,7 @@ import { getPool } from '@/lib/db';
 import { FINDER_OPTIONS } from './options';
 import type { Criterion } from './scoring';
 import { diffCriteria, type ActiveCriterion } from './diff';
+import { categoryFor, traitKeysFor, valueDelta } from './affinity';
 
 /**
  * Finder event ingest.
@@ -111,6 +112,10 @@ export async function recordFinderApply(
 
     const previous = await loadActiveCriteria(client, finderSessionId);
 
+    const previousByTrait = new Map(
+      previous.map((item) => [item.traitKey, item.values])
+    );
+
     if (started) {
       await insertEvent(client, {
         profileId,
@@ -211,6 +216,13 @@ export async function recordFinderApply(
           change.selectionRank,
         ]
       );
+
+      await applyAffinities(
+        client,
+        profileId,
+        change.traitKey,
+        valueDelta([], change.values).added
+      );
     }
 
     for (const change of diff.updated) {
@@ -238,6 +250,17 @@ export async function recordFinderApply(
           change.traitKey,
           JSON.stringify({ values: change.values }),
         ]
+      );
+
+      // Only the values the user just added count. Removing a pill is an edit to
+      // the current search, not a retraction of an earlier stated preference.
+      const previousValues = previousByTrait.get(change.traitKey) ?? [];
+
+      await applyAffinities(
+        client,
+        profileId,
+        change.traitKey,
+        valueDelta(previousValues, change.values).added
       );
     }
 
@@ -293,6 +316,73 @@ function idle(): FinderApplyResult {
     reset: false,
   };
 }
+
+/**
+ * Records that the user asked for these values.
+ *
+ * Two projections, because the finder's questions and the catalog's vocabulary
+ * do not overlap completely:
+ *
+ *   - each flavor/effect value becomes a leaf affinity (`flavor:mint`)
+ *   - every criterion bumps its category, which is the coarse "smoker asked for
+ *     flavors" / "grower asked about height" signal
+ *
+ * Additive only. A later, better model can weigh recency and negate rejected
+ * traits; doing that here would bake a guess into a projection that events
+ * cannot currently correct, since removal is demoted to "edited my search".
+ */
+async function applyAffinities(
+  client: PoolClient,
+  profileId: string,
+  criterionType: string,
+  addedValues: string[]
+): Promise<void> {
+  const category = categoryFor(criterionType);
+
+  if (category) {
+    // `exposure_count` is every criterion touched; `selection_count` is only
+    // when values were actually chosen. The pair is what distinguishes
+    // "looked at grow questions" from "actively filtered on them".
+    await client.query(
+      `insert into profile_category_priority (
+         profile_id, category, exposure_count, selection_count,
+         priority_score, first_seen_at, last_seen_at
+       ) values ($1, $2, 1, $3::integer, $3::numeric, now(), now())
+       on conflict (profile_id, category) do update set
+         exposure_count = profile_category_priority.exposure_count + 1,
+         selection_count =
+           profile_category_priority.selection_count + excluded.selection_count,
+         priority_score =
+           profile_category_priority.priority_score + excluded.selection_count,
+         first_seen_at =
+           coalesce(profile_category_priority.first_seen_at, now()),
+         last_seen_at = now()`,
+      [profileId, category, addedValues.length > 0 ? 1 : 0]
+    );
+  }
+
+  for (const traitKey of traitKeysFor(criterionType, addedValues)) {
+    await client.query(
+      `insert into profile_trait_affinities (
+         profile_id, trait_key, positive_score, negative_score,
+         explicit_count, inferred_score, confidence,
+         first_seen_at, last_seen_at
+       ) values ($1, $2, 1, 0, 1, 0, 0.5, now(), now())
+       on conflict (profile_id, trait_key) do update set
+         positive_score = profile_trait_affinities.positive_score + 1,
+         explicit_count = profile_trait_affinities.explicit_count + 1,
+         confidence = least(
+           1,
+           (profile_trait_affinities.explicit_count + 1)::numeric / 10
+         ),
+         first_seen_at =
+           coalesce(profile_trait_affinities.first_seen_at, now()),
+         last_seen_at = now()`,
+      [profileId, traitKey]
+    );
+  }
+}
+
 
 async function lockActiveRun(
   client: PoolClient,

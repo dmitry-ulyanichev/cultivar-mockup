@@ -207,6 +207,24 @@ begin
       values (v_profile, v_app_session, v_run, 'finder_reset', now());
   end;
 
+  -- Finder affinities accumulate additively; category priority is one row per
+  -- category regardless of how many criteria map to it.
+  insert into profile_trait_affinities (profile_id, trait_key, positive_score, explicit_count, confidence, first_seen_at, last_seen_at)
+    values (v_profile, 'flavor:pine', 1, 1, 0.5, now(), now())
+    on conflict (profile_id, trait_key) do update set
+      positive_score = profile_trait_affinities.positive_score + 1,
+      explicit_count = profile_trait_affinities.explicit_count + 1;
+  insert into profile_trait_affinities (profile_id, trait_key, positive_score, explicit_count, confidence, first_seen_at, last_seen_at)
+    values (v_profile, 'flavor:pine', 1, 1, 0.5, now(), now())
+    on conflict (profile_id, trait_key) do update set
+      positive_score = profile_trait_affinities.positive_score + 1,
+      explicit_count = profile_trait_affinities.explicit_count + 1;
+
+  if (select positive_score from profile_trait_affinities
+       where profile_id = v_profile and trait_key = 'flavor:pine') <> 2 then
+    v_failures := v_failures + 1; raise warning 'trait affinity did not accumulate';
+  end if;
+
   insert into finder_drafts (profile_id, strain_id, sativa_perceived_pct)
     values (v_profile, v_strain, 60);
 
