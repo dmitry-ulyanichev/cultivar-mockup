@@ -1,0 +1,23 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: strainyard-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: strainyard
+      POSTGRES_PASSWORD: strainyard
+      POSTGRES_DB: strainyard
+      # Deterministic collation for consistent ordering across machines.
+      POSTGRES_INITDB_ARGS: "--locale=C --encoding=UTF8"
+    ports:
+      - "5434:5432"
+    volumes:
+      - strainyard-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U strainyard -d strainyard"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  strainyard-db-data:

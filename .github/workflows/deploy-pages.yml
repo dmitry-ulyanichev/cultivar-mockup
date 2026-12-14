@@ -1,8 +1,15 @@
-name: Deploy to GitHub Pages
+name: Deploy mockup to GitHub Pages
+
+# This workflow publishes the design mockup in mockup/ for review.
+# The real application in app/ needs a server and PostgreSQL, so it is not
+# deployed to GitHub Pages.
 
 on:
   push:
     branches: ['main']
+    paths:
+      - 'mockup/**'
+      - '.github/workflows/deploy-pages.yml'
   workflow_dispatch:
 
 permissions:
@@ -17,6 +24,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mockup
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -38,7 +48,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: ./dist
+          path: ./mockup/dist
 
   deploy:
     environment:
