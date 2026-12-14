@@ -1,0 +1,227 @@
+# StrainYard — Design Decisions
+
+**Status:** living document  
+**Last updated:** 2026-12-12  
+**Scope:** user data, opinions, rankings, moderation, and outdoor climate tracking.  
+This is a decision record, not an implementation manual. The schema is the executable source of truth; this file explains intent.
+
+For a plain-English version, see [`ux-overview.md`](ux-overview.md). For table-level detail, see [`data-model.md`](data-model.md).
+
+---
+
+## How to use this document
+
+- **Decided** — locked; changing it requires a deliberate migration and an update here.
+- **Open** — still being debated; do not build irreversible code around it.
+- **Deferred** — intentionally out of scope for the first release.
+
+---
+
+## 1. Stack
+
+**Decided**
+
+- TypeScript end-to-end.
+- Next.js (App Router) for rendering, routing, and server endpoints.
+- PostgreSQL as the primary database.
+- Hand-written SQL migrations applied by a small checksummed runner (`db/migrate.ts`). A typed query layer sits on top; the SQL files remain the single source of truth.
+- Tailwind for UI, carrying over the mockup's design language.
+- No Python service initially. Personalization starts with SQL and `pgvector` if needed; a Python service is added only if custom model training becomes necessary.
+
+**Why:** the mockup is React + TypeScript, the site is content/SEO-heavy, and all five product requirements (Postgres, UGC, third-party APIs, personalization, i18n) fit a TypeScript server stack.
+
+---
+
+## 2. Identity and anonymous users
+
+**Decided**
+
+- A first-party, `httpOnly` `profile_id` cookie is set on first visit and renewed on each visit.
+- "Remembered anonymous user" means **the same browser**. Cross-device continuity requires an account.
+- Registration is an identity upgrade, not the start of data collection: the existing profile gets a `user_id`.
+- Logging in on a device with an anonymous profile merges it into the account profile using `merged_into_profile_id`.
+- No fingerprinting, IP matching, or third-party analytics pixels.
+- If personalization consent is required and denied, fall back to a session-only profile.
+- Unit system and locale are stored on the profile. Locale is the default; an explicit unit choice overrides it.
+
+**Why:** client-only storage cannot power server-rendered recommendations and is fragile under browser storage eviction. A profile cookie is durable and privacy-scoped.
+
+---
+
+## 3. Event model and retention
+
+**Decided**
+
+- Append-only `events` are the behavioral source of truth.
+- Durable projections are updated from events and survive raw-event deletion.
+- One `strain_viewed` event carries dwell, scroll, and click data; "engaged view" is derived server-side.
+- Tiers:
+  - **Fact** — wishlist, opinions, rankings, replies: until deletion.
+  - **Behavioral** — finder sessions, drafts, ranking moves, recommendation clicks: 24 months, rolled into monthly snapshots before deletion.
+  - **Telemetry** — views, dwell, scroll, exposures: 90 days.
+  - **System** — identity/merge/moderation events: 12 months.
+- Monthly snapshot jobs fold decayed scores into durable projections. A partition is dropped only after its snapshot commits.
+- Events and their projection updates are written in the same Postgres transaction at current scale.
+
+**Why:** counters alone lose recency, order, and context, and cannot be replayed when scoring changes. Tiered retention keeps useful history without retaining raw telemetry forever.
+
+---
+
+## 4. Opinions: the single source of truth
+
+**Decided**
+
+- One editable opinion per user per strain. Edits create a new content version and re-enter moderation.
+- `origin` is `user`, `legacy`, or `import`. Detailed source is retained in `source_ref` for audit, licensing, and takedowns.
+- Legacy and imported rows are normalized on insert (ratings, units, dates) and become normal dataset rows. A stored `weight` allows downweighting lower-quality sources.
+- `status` lifecycle: `draft → pending → approved | rejected`, with `hidden` as an administrative takedown. Author deletion uses `deleted_at`.
+- Reviews are public. There is no user-controlled private/public toggle.
+- Multi-valued traits (flavors, effects, side effects, reported uses) live in `opinion_traits`, keyed by canonical language-neutral IDs such as `flavor:mint`, `effect:relaxed`, `side_effect:anxiety`, `use:sleep`.
+- `opinion_traits` does not carry per-trait source or confidence for now. The opinion-level `origin` is sufficient because finder drafts are separate and only promoted after confirmation, legacy data is normalized on insert, and traits are not AI-extracted from body text.
+- Canonical metric units are stored; imperial values are generated columns. Input in imperial is converted on write.
+- Sativa balance stores two numbers: `sativa_perceived_pct` and `sativa_preferred_pct`. Preferred equal to perceived means "just right"; null means unanswered.
+- Media is a child of the opinion, has its own moderation status, and stores a grow `stage`.
+
+**Why:** a single opinion row plus normalized traits gives one place to ask "what does this user think about this strain?" without duplicating columns or losing the ability to aggregate.
+
+---
+
+## 5. Finder
+
+**Decided**
+
+- `finder_sessions` represent every finder run, with a nullable `reference_strain_id`.
+- `finder_drafts` hold **opinion prefill** about a specific reference strain. They are not sessions.
+- A reference-based run creates both: a session for the search criteria and a draft for the opinion answers.
+- Guest drafts are keyed to `profile_id`. They are promoted to a `pending` opinion only when the user submits a review. No opinion rows are created for guests.
+- Unclaimed guest drafts expire after 90 days.
+- Prefill happens only when a reference strain is specified and the user has an approved opinion for it.
+- Cross-session trait priority uses frequency + recency, with `first_seen_at` as a tiebreaker. A single old timestamp is not treated as priority.
+- "Avoid" constraints apply to both finder matches and recommendations. If an explicit finder criterion conflicts with an avoided trait, the explicit criterion wins and the user sees a warning.
+
+**Why:** search preferences and opinions are different data. Keeping them apart prevents preference guesses from contaminating strain averages.
+
+---
+
+## 6. Wishlist and personal rankings
+
+**Decided**
+
+- **Wishlist** means "want to try." It is intent, not evaluation, and is never used to seed rankings.
+- **Personal ranking** is a tiered evaluation: S, A, B, C, D, with localized labels. D means "Not for me."
+- Users can drag strains between tiers and reorder within a tier.
+- The principal ranking is seeded once from referenced strains and reviewed strains. Seeding stops permanently once the list is initialized (`seeded_at` is set); later additions are manual.
+- Seeded reference strains are ordered by first-selected time and distributed across S–C by rank quantile; never D. Reviewed strains seed by rating; hated strains seed into D.
+- Seeded items require confirmation. `Save` is disabled until every item is confirmed. `confirmed_at` is stored per item; no per-item `source` or `confidence`.
+- Special rankings (e.g., "Best for sleep") are manual and never seeded.
+- Public rankings are opt-in. Only `title` and `description` changes trigger re-moderation; tier and position changes do not.
+- Public rankings hide the D tier by default and may show it by user choice.
+- Ranking reasons are public. Negative reasons are not hidden; moderation handles abuse, not discomfort.
+- Likes apply only to public rankings.
+
+**Why:** wishlist removal is ambiguous ("bought it," "consumed it"), so it is not negative evidence. Rankings are explicit, comparative evaluations and are a much stronger preference signal.
+
+---
+
+## 7. UGC interactions
+
+**Decided**
+
+- Likes apply to opinions, rankings, media, and replies. Self-likes are blocked. Counts are denormalized.
+- Replies are two levels deep: opinion → reply (depth 1) → reply-to-reply (depth 2). Likes are not replyable.
+- Replies use the same moderation pipeline as opinions and media.
+- Depth-2 replies notify only the parent reply's author.
+- Notifications are in-app first. `dedupe_key` prevents duplicate like notifications; unliking removes the notification.
+- Email/push delivery is deferred to a separate delivery table.
+
+---
+
+## 8. Moderation and trust
+
+**Decided**
+
+- AI moderation runs on all UGC, always.
+- Trust is tracked **per content type** (`text`, `media`).
+- New users: all content is held for pre-publication review.
+- Trusted users: content publishes after passing AI checks, with human sampling (rate set by policy) and report-triggered review.
+- Trust is not tenure-only. Signals include account age, approved/rejected history, report rate, appeal outcomes, and content risk.
+- Strikes are created only after human confirmation, never from an AI rejection alone.
+- A confirmed strike moves the user to `probation` until a policy-defined recovery point.
+- Appeals can overturn decisions and remove strikes.
+- Moderation rules are versioned in `moderation_policies`; decisions record the policy version used.
+- Likes require no moderation; they are rate-limited.
+
+**Why:** graduation reduces review load without letting established accounts become unmoderated. AI is a filter, not a judge for edge cases.
+
+---
+
+## 9. Outdoor climate and geolocation
+
+**Decided**
+
+- Location collection is **opt-in**. Indoor grows are never geolocated.
+- Media metadata is extracted server-side, then all EXIF/XMP/IPTC metadata is stripped before storage.
+- Exact coordinates are **never stored**. Coordinates are used transiently to derive a coarse region.
+- Nearest city is chosen from GeoNames `cities15000` filtered to population ≥ 50,000. If none is within a reasonable radius, fall back to the admin-1 region.
+- Elevation is seeded from the city centroid, shown to the user, and can be corrected. Store `elevation_m` rounded (e.g., nearest 50 m) and `elevation_source`.
+- Outdoor opinions record harvest timing as `harvest_month` + `harvest_week` (both set or both null) and whether buds were fully mature (`mature_at_harvest`).
+- Harvest timing is compared in hemisphere-normalized terms: a southern-hemisphere outdoor harvest falls in March–April, so an absolute month cannot be compared raw across regions.
+- Climate zone is stored as a snapshot on the opinion; the `regions` table keeps the canonical region climate.
+
+### Catalog translation
+**Decided**
+
+- Authored catalog text (strain descriptions, breeder blurbs, curated-list titles/descriptions, trait and category labels) is stored per locale in `content_translations`.
+- The entity row keeps the source-of-truth language; translations never overwrite it.
+- Translation fallback order: requested locale → entity's authored locale → site default.
+- `source` records `human` or `machine`; machine translations are labeled in the UI.
+- Strain names and breeder names are treated as proper nouns and are not translated; their slugs remain stable across locales.
+- UGC is **not** stored as translations. Reviews, replies, ranking titles, and descriptions keep their original `locale` and are translated on demand at render time with a visible label. If persistence is ever needed, add a versioned translation table rather than overwriting the original.
+
+**Why:** editorial text is written once and reused on many surfaces, so it benefits from durable human translation. UGC is high-volume, edited, and moderation-sensitive; stored translations would drift, multiply moderation surface, and go stale.
+- Media `stage` is a hint: seedling/veg/flower suggests on-site; harvest/cured suggests off-site. It is never treated as proof.
+- GPS use still requires confirmation because a photo's location may not be the grow site.
+- Outdoor performance analytics must not publish averages below a sensible sample threshold.
+
+---
+
+## 10. Privacy and retention
+
+**Decided**
+
+- Raw telemetry: 90 days. Behavioral: 24 months, then snapshots. Facts: until deletion. System: 12 months.
+- Account deletion cascades to opinions, rankings, replies, likes, drafts, signals, and notifications, subject to legal retention requirements.
+- Consent is explicit and versioned.
+- No third-party analytics pixels.
+- Age gating and jurisdiction-specific legal review are required before launch.
+- Cannabis preference and grow-location data are treated as potentially sensitive.
+
+---
+
+## Open decisions
+
+None of these block the initial schema. Every remaining item is a policy value, a localized string, a derived metric, or a future table.
+
+- Strike expiry period (current proposal: 6–12 months).
+- Human sampling rates per trust level and content type.
+- Reviewer staffing and queue SLAs.
+- Default visibility of the D tier on public rankings.
+- Whether notifications aggregate multiple likes into one entry.
+- Recommendation algorithm details beyond the affinity projections.
+- Exact localized labels for tiers.
+- Whether app sessions get their own table beyond `sessions`.
+- Whether curated catalog lists get a dedicated table for `events.list_id`.
+- Email/push notification delivery.
+- Appeal UX and response-time commitments.
+
+---
+
+## Deferred
+
+- ML personalization beyond SQL/`pgvector`.
+- Third-party seed-store price integrations.
+- Translation of user-generated content. Decided direction: show the original, offer on-demand machine translation with a visible "machine translated" label, and cache with a TTL. Do not store translations as content. If persistence is later required, add a `content_translations` table keyed by source content version — never overwrite the original.
+- Full-text search.
+- Email/push notifications.
+- Payments and commerce.
+- Native mobile app.
