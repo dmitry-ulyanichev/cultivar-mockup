@@ -41,16 +41,32 @@ test('flavor score rises with mention share', () => {
   });
 
   assert.ok(strong > weak, `expected ${strong} > ${weak}`);
-  // ~25.6% share of flavor mentions sits just under the 32% "strong" threshold.
-  assert.ok(Math.abs(strong - 0.8) < 0.01, `expected ~0.8, got ${strong}`);
+  // ~25.6% share. The curve must never repivot on a threshold, so this is
+  // checked as a monotonic midpoint rather than a target constant.
+  assert.ok(strong > 0.5 && strong < 1, `expected an interior score, got ${strong}`);
 });
 
-test('flavor score is capped at 1', () => {
-  const score = scoreCriterion(
-    profile({ traits: { 'flavor:berries': 100 } }),
-    { type: 'flavor', values: ['berries'] }
-  );
-  assert.equal(score, 1);
+test('a higher flavor share always scores higher, with no saturation', () => {
+  // The bug this guards: `share / 32` clamped at 1 made 32% and 44% identical,
+  // so the strain with the highest berry share ranked below its peers.
+  const at = (share: number) =>
+    scoreCriterion(
+      profile({
+        traits: {
+          'flavor:berries': share,
+          'flavor:sweet': 100 - share,
+        },
+      }),
+      { type: 'flavor', values: ['berries'] }
+    );
+
+  const shares = [10, 20, 32, 36, 40, 44, 60, 90];
+  for (let i = 1; i < shares.length; i++) {
+    assert.ok(
+      at(shares[i]) > at(shares[i - 1]),
+      `${shares[i]}% should outrank ${shares[i - 1]}%`
+    );
+  }
 });
 
 test('low odor penalizes smelly strains', () => {
@@ -72,16 +88,122 @@ test('autoflower preference favors autoflower strains', () => {
   assert.ok(photo < 0.5);
 });
 
-test('duration preference tracks weeks', () => {
-  const fast = scoreCriterion(profile({ durationWeeks: 8 }), {
+test('duration preference tracks harvest weeks', () => {
+  const fast = scoreCriterion(profile({ durationWeeks: 8, seedType: 'Autoflower' }), {
     type: 'duration',
-    values: ['express'],
+    values: ['any'],
   });
-  const slow = scoreCriterion(profile({ durationWeeks: 14 }), {
+  const slow = scoreCriterion(profile({ durationWeeks: 12, seedType: 'Autoflower' }), {
     type: 'duration',
-    values: ['express'],
+    values: ['any'],
   });
   assert.ok(fast > slow);
+});
+
+test('photoperiod duration is scored on the harvest clock', () => {
+  // 8 weeks of flowering means ~12 weeks to harvest, so it must not outrank an
+  // 8-week autoflower despite the identical catalog number.
+  const photo = scoreCriterion(
+    profile({ durationWeeks: 8, seedType: 'Photoperiod' }),
+    { type: 'duration', values: ['any'] }
+  );
+  const auto = scoreCriterion(
+    profile({ durationWeeks: 8, seedType: 'Autoflower' }),
+    { type: 'duration', values: ['any'] }
+  );
+  assert.ok(auto > photo);
+
+  // ...and the conversion is the four-week veg floor, not a bigger fudge.
+  const photoAt12 = scoreCriterion(
+    profile({ durationWeeks: 12, seedType: 'Autoflower' }),
+    { type: 'duration', values: ['any'] }
+  );
+  assert.ok(Math.abs(photo - photoAt12) < 0.001);
+});
+
+test('a seed type criterion excludes the other type outright', () => {
+  const auto = profile({ id: 'auto', seedType: 'Autoflower' });
+  const photo = profile({ id: 'photo', seedType: 'Photoperiod' });
+
+  const autosOnly = rankMatches([auto, photo], [
+    { type: 'autoflower', values: ['any'] },
+  ]);
+  assert.deepEqual(autosOnly.map((r) => r.strainId), ['auto']);
+
+  const photosOnly = rankMatches([auto, photo], [
+    { type: 'photoperiod', values: ['any'] },
+  ]);
+  assert.deepEqual(photosOnly.map((r) => r.strainId), ['photo']);
+});
+
+test('both type criteria describe the union, not an empty set', () => {
+  const auto = profile({ id: 'auto', seedType: 'Autoflower' });
+  const photo = profile({ id: 'photo', seedType: 'Photoperiod' });
+
+  const both = rankMatches([auto, photo], [
+    { type: 'autoflower', values: ['any'] },
+    { type: 'photoperiod', values: ['any'] },
+  ]);
+  assert.equal(both.length, 2, 'both types are included');
+});
+
+test('mixed types lean toward the reference type at equal speed', () => {
+  // Both are 10 weeks to harvest: one auto, one 6-week flowering photo.
+  const auto = profile({ id: 'auto', seedType: 'Autoflower', durationWeeks: 10 });
+  const photo = profile({
+    id: 'photo',
+    seedType: 'Photoperiod',
+    durationWeeks: 6,
+  });
+
+  const autoReference = profile({ id: 'ref', seedType: 'Autoflower' });
+
+  const withAutoReference = rankMatches([auto, photo], [
+    { type: 'duration', values: ['any'] },
+  ], autoReference);
+  assert.equal(withAutoReference[0].strainId, 'auto', 'same type leans ahead');
+
+  const photoReference = profile({ id: 'ref', seedType: 'Photoperiod' });
+  const withPhotoReference = rankMatches([auto, photo], [
+    { type: 'duration', values: ['any'] },
+  ], photoReference);
+  assert.equal(withPhotoReference[0].strainId, 'photo');
+});
+
+test('speed is not ranked against a reference of the opposite seed type', () => {
+  // The reference is an autoflower but the run forces photoperiods. Only the
+  // other criteria may separate the candidates; the speed score is skipped.
+  const fastPhoto = profile({
+    id: 'fast-photo',
+    seedType: 'Photoperiod',
+    durationWeeks: 7,
+    traits: { 'flavor:berries': 5, 'flavor:sweet': 40 },
+  });
+  const slowerPhoto = profile({
+    id: 'slower-photo',
+    seedType: 'Photoperiod',
+    durationWeeks: 11,
+    traits: { 'flavor:berries': 40, 'flavor:sweet': 5 },
+  });
+  const autoReference = profile({
+    id: 'ref',
+    seedType: 'Autoflower',
+    traits: { 'flavor:berries': 40 },
+  });
+
+  const results = rankMatches(
+    [fastPhoto, slowerPhoto],
+    [
+      { type: 'duration', values: ['any'] },
+      { type: 'photoperiod', values: ['any'] },
+      { type: 'flavor', values: ['berries'] },
+    ],
+    autoReference
+  );
+
+  // The slower photo wins on the flavour criterion, proving duration did not
+  // decide it.
+  assert.equal(results[0].strainId, 'slower-photo');
 });
 
 test('rankMatches returns nothing without criteria', () => {
@@ -120,4 +242,77 @@ test('rankMatches orders by match percentage and stays in band', () => {
 test('trait scores are reported per criterion for explainability', () => {
   const [result] = rankMatches([base], [{ type: 'low-odor', values: [] }]);
   assert.equal(typeof result.traitScores['low-odor'], 'number');
+});
+
+test('equal display percentages are ordered by the unrounded score', () => {
+  // 36% and 38% shares both round to 97. Sorting on the displayed integer let
+  // the weaker strain rank first whenever it happened to come first in the list.
+  const at = (share: number, id: string) =>
+    profile({
+      id,
+      traits: { 'flavor:berries': share, 'flavor:sweet': 100 - share },
+    });
+
+  const results = rankMatches(
+    [at(36, 'weaker'), at(38, 'stronger')],
+    [{ type: 'flavor', values: ['berries'] }]
+  );
+
+  assert.equal(results[0].strainId, 'stronger');
+});
+
+test('a genuine tie breaks toward the strain where the note is prominent', () => {
+  // Both strains report citrus at exactly 24% of their flavor profile, so the
+  // share score is identical. The difference is position: citrus is the leading
+  // note in one and a supporting note in the other.
+  const supporting = profile({
+    id: 'supporting',
+    // sweet 44, pine 32, citrus 24 -> citrus is third.
+    traits: { 'flavor:citrus': 24, 'flavor:pine': 32, 'flavor:sweet': 44 },
+  });
+  const leading = profile({
+    id: 'leading',
+    // sweet 52, citrus 24, pine 24 -> citrus is effectively top-tier.
+    traits: { 'flavor:citrus': 24, 'flavor:pine': 24, 'flavor:sweet': 52 },
+  });
+
+  const results = rankMatches([supporting, leading], [
+    { type: 'flavor', values: ['citrus'] },
+  ]);
+
+  assert.equal(results[0].strainId, 'leading');
+  // Same share, so the displayed percentage must stay identical...
+  assert.equal(results[0].matchPercent, results[1].matchPercent);
+  // ...the difference is only in order, not in what the user is told.
+});
+
+test('balance prefers the closest sativa ratio', () => {
+  // sativaRatio is a sativa share: 20 means mostly indica.
+  const mostlyIndica = profile({ id: 'indica', sativaRatio: 20 });
+  const mostlySativa = profile({ id: 'sativa', sativaRatio: 80 });
+  const nearSativa = profile({ id: 'near', sativaRatio: 75 });
+
+  const towardsSativa = rankMatches([mostlyIndica, nearSativa, mostlySativa], [
+    { type: 'balance', values: ['85'] },
+  ]);
+
+  assert.equal(towardsSativa[0].strainId, 'sativa');
+  assert.ok(
+    towardsSativa.findIndex((r) => r.strainId === 'near') <
+      towardsSativa.findIndex((r) => r.strainId === 'indica')
+  );
+});
+
+test('balance treats a missing ratio as neutral, not worst', () => {
+  const far = profile({ id: 'far', sativaRatio: 5 });
+  const unknown = profile({ id: 'unknown', sativaRatio: null });
+
+  const results = rankMatches([far, unknown], [
+    { type: 'balance', values: ['100'] },
+  ]);
+
+  const unknownScore = results.find((r) => r.strainId === 'unknown')!;
+  const farScore = results.find((r) => r.strainId === 'far')!;
+  assert.equal(unknownScore.traitScores.balance, 0.5);
+  assert.ok(unknownScore.traitScores.balance! > farScore.traitScores.balance!);
 });

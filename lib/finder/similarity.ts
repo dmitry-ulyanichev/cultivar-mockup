@@ -71,8 +71,16 @@ export function strainSimilarity(
           1 - Math.abs(reference.sativaRatio - candidate.sativaRatio) / 100
         );
 
+  // Duration is only comparable within one seed type: an autoflower's
+  // seed-to-harvest weeks and a photoperiod's flowering weeks are different
+  // clocks. Across types this contributes a neutral 0.5 rather than a false
+  // similarity or a false mismatch.
   const duration =
-    reference.durationWeeks === null || candidate.durationWeeks === null
+    reference.durationWeeks === null ||
+    candidate.durationWeeks === null ||
+    reference.seedType === null ||
+    candidate.seedType === null ||
+    reference.seedType !== candidate.seedType
       ? 0.5
       : clamp01(
           1 - Math.abs(reference.durationWeeks - candidate.durationWeeks) / 6

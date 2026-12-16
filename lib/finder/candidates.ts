@@ -1,6 +1,36 @@
 import 'server-only';
 import { query } from '@/lib/db';
 import type { StrainProfile } from './scoring';
+import type { EaseBreakdown, FinderStrainSummary } from './types';
+
+/** Rounds a share and keeps the three parts summing to exactly 100. */
+function toEaseBreakdown(
+  easy: number | null,
+  medium: number | null,
+  hard: number | null
+): EaseBreakdown | null {
+  if (easy === null || medium === null || hard === null) return null;
+
+  const total = easy + medium + hard;
+  if (total <= 0) return null;
+
+  const exact = [easy, medium, hard].map((value) => (value / total) * 100);
+  const shares = exact.map((value) => Math.round(value));
+  const remainder = 100 - shares.reduce((sum, value) => sum + value, 0);
+
+  // Largest-remainder rounding, so the stacked bar always fills its track.
+  if (remainder !== 0) {
+    const order = exact
+      .map((value, index) => ({ index, fraction: value - Math.floor(value) }))
+      .sort((a, b) => b.fraction - a.fraction);
+    for (let i = 0; i < Math.abs(remainder); i += 1) {
+      const target = order[i % order.length].index;
+      shares[target] += remainder > 0 ? 1 : -1;
+    }
+  }
+
+  return { easy: shares[0], medium: shares[1], hard: shares[2] };
+}
 
 interface TraitRow {
   strain_id: string;
@@ -13,10 +43,12 @@ interface StrainRow {
   legacy_id: string | null;
   name: string;
   breeder: string;
+  breeder_code: string;
   seed_type: string | null;
   sativa_ratio: number | null;
   odor_level: string | null;
   ease_easy: string | null;
+  ease_medium: string | null;
   ease_hard: string | null;
   duration_weeks: string | null;
   height_cm: string | null;
@@ -29,55 +61,40 @@ interface StrainRow {
 const num = (value: string | null) => (value === null ? null : Number(value));
 
 /**
- * A strain as the finder needs it: the scoring profile plus the few display
- * fields the results list shows.
+ * A strain as the finder scores it: the profile plus the summary fields the
+ * results list shows.
  */
 export interface FinderCandidate extends StrainProfile {
   legacyId: string;
   name: string;
   breeder: string;
+  breederCode: string;
   rating: number | null;
   popularityViews: number;
+  /** Grower-reported ease split, when the catalog has all three shares. */
+  ease: EaseBreakdown | null;
 }
 
-/**
- * Loads the whole catalog for the finder.
- *
- * At 46 strains the entire dataset is a few kilobytes, so it is shipped to the
- * client and ranked there. That is what makes the mockup's instant re-ranking
- * possible without a round trip per pill.
- *
- * When the catalog grows into the thousands this must change: push the scalar
- * filters into SQL, page the candidates, and move ranking back to the server.
- * The scoring functions themselves stay pure either way.
- */
-export async function getFinderCandidates(): Promise<FinderCandidate[]> {
-  const [strains, traits] = await Promise.all([
-    query<StrainRow>(
-      `select s.id, s.legacy_id, s.name, b.name as breeder, s.seed_type,
-              s.sativa_ratio, s.odor_level, s.ease_easy, s.ease_hard,
-              s.duration_weeks, s.height_cm, s.yield_indoor_g_m2,
-              s.yield_outdoor_g_plant, s.rating, s.popularity_views
-         from strains s
-         join breeders b on b.id = s.breeder_id
-        where s.legacy_id is not null`
-    ),
-    query<TraitRow>('select strain_id, trait_key, weight from strain_traits'),
-  ]);
+const SELECT = `
+  select s.id, s.legacy_id, s.name,
+         b.name as breeder, b.code as breeder_code,
+         s.seed_type, s.sativa_ratio, s.odor_level,
+         s.ease_easy, s.ease_medium, s.ease_hard,
+         s.duration_weeks, s.height_cm, s.yield_indoor_g_m2,
+         s.yield_outdoor_g_plant, s.rating, s.popularity_views
+    from strains s
+    join breeders b on b.id = s.breeder_id
+   where s.legacy_id is not null
+`;
 
-  const byStrain = new Map<string, Record<string, number>>();
-  for (const row of traits) {
-    const existing = byStrain.get(row.strain_id) ?? {};
-    existing[row.trait_key] = Number(row.weight);
-    byStrain.set(row.strain_id, existing);
-  }
-
-  return strains.map((row) => ({
+function toCandidate(row: StrainRow, traits: Record<string, number>): FinderCandidate {
+  return {
     id: row.id,
     legacyId: row.legacy_id ?? row.id,
     name: row.name,
     breeder: row.breeder,
-    rating: row.rating === null ? null : Number(row.rating),
+    breederCode: row.breeder_code,
+    rating: num(row.rating),
     popularityViews: row.popularity_views,
     seedType: row.seed_type,
     sativaRatio: row.sativa_ratio,
@@ -88,37 +105,139 @@ export async function getFinderCandidates(): Promise<FinderCandidate[]> {
     heightCm: num(row.height_cm),
     yieldIndoorGm2: num(row.yield_indoor_g_m2),
     yieldOutdoorGPlant: num(row.yield_outdoor_g_plant),
-    traits: byStrain.get(row.id) ?? {},
-  }));
+    traits,
+    ease: toEaseBreakdown(
+      num(row.ease_easy),
+      num(row.ease_medium),
+      num(row.ease_hard)
+    ),
+  };
 }
 
-/** Lookup by id for the reference picker, which must not send the whole catalog. */
+function groupTraits(rows: TraitRow[]) {
+  const byStrain = new Map<string, Record<string, number>>();
+  for (const row of rows) {
+    const existing = byStrain.get(row.strain_id) ?? {};
+    existing[row.trait_key] = Number(row.weight);
+    byStrain.set(row.strain_id, existing);
+  }
+  return byStrain;
+}
+
+/**
+ * Loads the whole catalog for scoring.
+ *
+ * At 46 strains the entire dataset is a few kilobytes, so scoring runs in
+ * memory on the server. When the catalog grows into the thousands this must
+ * change: push the scalar filters into SQL, page the candidates, and score only
+ * the surviving rows. The scoring functions stay pure either way.
+ */
+export async function loadScoringCandidates(): Promise<FinderCandidate[]> {
+  const [strains, traits] = await Promise.all([
+    query<StrainRow>(SELECT),
+    query<TraitRow>('select strain_id, trait_key, weight from strain_traits'),
+  ]);
+
+  const byStrain = groupTraits(traits);
+  return strains.map((row) => toCandidate(row, byStrain.get(row.id) ?? {}));
+}
+
+/**
+ * Loads one scoring candidate by id. Used for the reference strain, so a run
+ * can be scored without shipping the catalog.
+ */
+export async function loadScoringCandidate(
+  id: string
+): Promise<FinderCandidate | null> {
+  const rows = await query<StrainRow>(`${SELECT} and s.id = $1`, [id]);
+  const row = rows[0];
+  if (!row) return null;
+
+  const traits = await query<TraitRow>(
+    'select strain_id, trait_key, weight from strain_traits where strain_id = $1',
+    [id]
+  );
+
+  return toCandidate(row, groupTraits(traits).get(row.id) ?? {});
+}
+
+export function toSummary(candidate: FinderCandidate): FinderStrainSummary {
+  return {
+    id: candidate.id,
+    legacyId: candidate.legacyId,
+    name: candidate.name,
+    breeder: candidate.breeder,
+    breederCode: candidate.breederCode,
+    seedType: candidate.seedType,
+    sativaRatio: candidate.sativaRatio,
+    durationWeeks: candidate.durationWeeks,
+    traits: candidate.traits,
+    ease: candidate.ease,
+  };
+}
+
+/**
+ * Catalog search for the reference picker.
+ *
+ * Matches strain names only. Names that start with the term come first, then
+ * substring matches, then by popularity. A single character is enough: the
+ * catalog is small, and a 2–3 character minimum is a convention for expensive
+ * server-side indexes, not a UX win. Empty term returns the most-viewed strains
+ * so the dropdown is never blank.
+ */
 export async function searchStrains(
   term: string,
   limit = 8
-): Promise<
-  { id: string; legacyId: string; name: string; breeder: string }[]
-> {
-  const rows = await query<{
-    id: string;
-    legacy_id: string | null;
-    name: string;
-    breeder: string;
-  }>(
-    `select s.id, s.legacy_id, s.name, b.name as breeder
-       from strains s
-       join breeders b on b.id = s.breeder_id
-      where s.legacy_id is not null
-        and ($1 = '' or s.name ilike '%' || $1 || '%' or b.name ilike '%' || $1 || '%')
-      order by s.popularity_views desc
-      limit $2`,
-    [term, limit]
-  );
+): Promise<FinderStrainSummary[]> {
+  const trimmed = term.trim();
+
+  const rows = trimmed
+    ? await query<{
+        id: string;
+        legacy_id: string | null;
+        name: string;
+        breeder: string;
+        breeder_code: string;
+        seed_type: string | null;
+      }>(
+        `select s.id, s.legacy_id, s.name,
+                b.name as breeder, b.code as breeder_code, s.seed_type
+           from strains s
+           join breeders b on b.id = s.breeder_id
+          where s.legacy_id is not null
+            and s.name ilike '%' || $1 || '%'
+          order by
+            case when s.name ilike $1 || '%' then 0 else 1 end,
+            s.popularity_views desc
+          limit $2`,
+        [trimmed, limit]
+      )
+    : await query<{
+        id: string;
+        legacy_id: string | null;
+        name: string;
+        breeder: string;
+        breeder_code: string;
+        seed_type: string | null;
+      }>(
+        `select s.id, s.legacy_id, s.name,
+                b.name as breeder, b.code as breeder_code, s.seed_type
+           from strains s
+           join breeders b on b.id = s.breeder_id
+          where s.legacy_id is not null
+          order by s.popularity_views desc
+          limit $1`,
+        [limit]
+      );
 
   return rows.map((row) => ({
     id: row.id,
     legacyId: row.legacy_id ?? row.id,
     name: row.name,
     breeder: row.breeder,
+    breederCode: row.breeder_code,
+    seedType: row.seed_type,
+    sativaRatio: null,
+    durationWeeks: null,
   }));
 }

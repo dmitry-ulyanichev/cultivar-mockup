@@ -11,15 +11,23 @@
  */
 
 import { strainSimilarity } from './similarity';
+import {
+  canCompareSpeed,
+  durationScore,
+  seedTypeFilter,
+  weeksToHarvest,
+} from './duration';
 
 export type TraitType =
   | 'flavor'
   | 'effects'
+  | 'balance'
   | 'ease'
   | 'duration'
   | 'yield'
   | 'height'
   | 'autoflower'
+  | 'photoperiod'
   | 'low-odor';
 
 export interface Criterion {
@@ -49,9 +57,60 @@ export interface MatchResult {
   traitScores: Partial<Record<TraitType, number>>;
 }
 
-/** Share of a family's mentions a strain must reach to score a perfect 1.0. */
-const FLAVOR_STRONG_SHARE = 32;
-const EFFECT_STRONG_SHARE = 20;
+/** Extra facts a criterion may need beyond the strain being scored. */
+export interface ScoreContext {
+  /** Seed type of the reference strain, when the run names one. */
+  referenceSeedType?: string | null;
+  /** True when the run named a reference strain. */
+  hasReference?: boolean;
+  /**
+   * True when both seed types remain eligible. Only then does a type lean
+   * change anything: with a single type left, every candidate already matches.
+   */
+  mixedSeedTypes?: boolean;
+}
+
+/**
+ * A small explicit edge for autoflowers when no reference pins a type.
+ *
+ * The shared clock already puts most autos ahead; this makes "fastest possible"
+ * say what it means. Small on purpose: a fast photoperiod must still beat a slow
+ * autoflower, or the ranking would be pretending that type decides speed.
+ */
+const MIXED_AUTO_LEAN = 0.1;
+
+/**
+ * How far a same-type candidate is nudged ahead when both seed types are
+ * eligible and a reference named its type.
+ *
+ * The shared clock is honest but blunt: photoperiods pay a four-week veg tax, so
+ * a speed-only ranking stays full of autoflowers even when the reference is a
+ * photoperiod. This lean is deliberately large enough to put the reference's own
+ * type back in front — about 2.8 weeks on the speed curve — because "fast like
+ * the one I already grow" is the question the user is asking. It is still only a
+ * lean: a 15-week same-type cycle still loses to a genuinely fast 9-week one.
+ *
+ * With no reference there is no lean. Converting photoperiods to a harvest clock
+ * already puts most of them behind the faster autos, and a bonus on top would
+ * double-count the same assumption.
+ */
+const REFERENCE_TYPE_LEAN = 0.35;
+
+/**
+ * Diminishing-returns scale for trait shares, replacing a hard cap.
+ *
+ * A term like `share / 32` clamped at 1 means every strain at or above 32% is
+ * indistinguishable: eight strains tied at 98% while the best (44%) ranked 8th.
+ * This curve is monotonic and never flat, so 32% and 44% stay ordered:
+ *
+ *   score = 1 - e^(-share / SCALE)
+ *
+ * SCALE is the share that scores ~63% (1 - 1/e), i.e. "about two thirds good".
+ * The constants are expectations to tune, not laws; exposure for tuning is the
+ * planned admin knobs.
+ */
+const FLAVOR_SCALE_SHARE = 16;
+const EFFECT_SCALE_SHARE = 9;
 
 /** Match percentages are displayed inside this band. */
 const BAND_MIN = 42;
@@ -82,6 +141,10 @@ function sumFamily(
   return { chosen, total, peak };
 }
 
+/** Monotonic 0..1 score for a share percentage; never saturates. */
+const shareScore = (sharePercent: number, scaleShare: number) =>
+  clamp(1 - Math.exp(-Math.max(0, sharePercent) / scaleShare));
+
 function scoreFlavor(profile: StrainProfile, values: string[]): number {
   if (values.length === 0) return 0.5;
   const { chosen, total } = sumFamily(
@@ -90,8 +153,7 @@ function scoreFlavor(profile: StrainProfile, values: string[]): number {
     values.map((v) => `flavor:${v}`)
   );
   if (total === 0) return 0.1;
-  const share = (chosen / total) * 100;
-  return clamp(share / FLAVOR_STRONG_SHARE);
+  return shareScore((chosen / total) * 100, FLAVOR_SCALE_SHARE);
 }
 
 function scoreEffects(profile: StrainProfile, values: string[]): number {
@@ -104,7 +166,7 @@ function scoreEffects(profile: StrainProfile, values: string[]): number {
   // Average two signals: how much of the strain's effect profile lands on the
   // requested effects, and how prominent the strongest requested effect is
   // relative to the strain's own top effect.
-  const shareScore = clamp(share / EFFECT_STRONG_SHARE);
+  const coverage = shareScore(share, EFFECT_SCALE_SHARE);
   const strength =
     peak > 0
       ? Math.max(
@@ -112,7 +174,25 @@ function scoreEffects(profile: StrainProfile, values: string[]): number {
         )
       : 0;
 
-  return clamp(0.5 * shareScore + 0.5 * strength);
+  return clamp(0.5 * coverage + 0.5 * strength);
+}
+
+/**
+ * Sativa/indica position, where the value is the target sativa percentage.
+ *
+ * `sativaRatio` is already a sativa share (Durban Poison = 90), so no
+ * inversion is needed. Linear distance is the honest measure here: 50/50 is
+ * genuinely equidistant between a 40% and a 60% strain. A missing ratio
+ * contributes a neutral 0.5, because "unknown" must not rank below "known and
+ * wrong".
+ */
+function scoreBalance(profile: StrainProfile, values: string[]): number {
+  const target = Number(values[0] ?? '50');
+  if (!Number.isFinite(target)) return 0.5;
+
+  if (profile.sativaRatio === null) return 0.5;
+
+  return clamp(1 - Math.abs(profile.sativaRatio - target) / 100, 0.05, 1);
 }
 
 function scoreEase(profile: StrainProfile): number {
@@ -121,14 +201,34 @@ function scoreEase(profile: StrainProfile): number {
   return clamp(easy / 92 - (hard / 100) * 0.4, 0.1, 1);
 }
 
-function scoreDuration(profile: StrainProfile, values: string[]): number {
-  const weeks = profile.durationWeeks ?? 12;
-  const preference = values[0] ?? 'standard';
+/**
+ * Fast growing, measured on the seed-to-harvest clock.
+ *
+ * `duration_weeks` means different things per seed type, so the raw number is
+ * never scored directly — see `weeksToHarvest`. When both types are eligible a
+ * lean is applied: toward the reference's type when there is one, otherwise a
+ * small nudge toward autoflowers. See `MIXED_AUTO_LEAN` /
+ * `REFERENCE_TYPE_LEAN`.
+ */
+function scoreDuration(profile: StrainProfile, context: ScoreContext): number {
+  const total = weeksToHarvest(profile.seedType, profile.durationWeeks);
+  if (total === null) return 0.5;
 
-  if (preference === 'express') return clamp((11.5 - weeks) / 4.2, 0.1, 1);
-  if (preference === 'fast')
-    return clamp(1 - Math.abs(weeks - 9.2) / 3.5, 0.2, 1);
-  return clamp((13 - weeks) / 6, 0.15, 1);
+  const speed = durationScore(total);
+
+  if (!context.mixedSeedTypes) return speed;
+
+  if (!context.hasReference) {
+    return clamp(
+      speed + (profile.seedType === 'Autoflower' ? MIXED_AUTO_LEAN : 0)
+    );
+  }
+
+  const sameTypeAsReference =
+    Boolean(context.referenceSeedType) &&
+    context.referenceSeedType === profile.seedType;
+
+  return clamp(speed + (sameTypeAsReference ? REFERENCE_TYPE_LEAN : 0));
 }
 
 function scoreYield(profile: StrainProfile, values: string[]): number {
@@ -154,6 +254,15 @@ function scoreAutoflower(profile: StrainProfile): number {
   return profile.seedType === 'Autoflower' ? 1 : 0.22;
 }
 
+/**
+ * Photoperiod only. Symmetric with `scoreAutoflower`, and in practice a hard
+ * filter in `rankMatches`; the score exists so the criterion is explainable and
+ * so a mixed run cannot smuggle autoflowers back in through averaging.
+ */
+function scorePhotoperiod(profile: StrainProfile): number {
+  return profile.seedType === 'Photoperiod' ? 1 : 0.22;
+}
+
 function scoreLowOdor(profile: StrainProfile): number {
   if (profile.odorLevel === 'low') return 1;
   if (profile.odorLevel === 'medium') return 0.56;
@@ -162,7 +271,8 @@ function scoreLowOdor(profile: StrainProfile): number {
 
 export function scoreCriterion(
   profile: StrainProfile,
-  criterion: Criterion
+  criterion: Criterion,
+  context: ScoreContext = {}
 ): number {
   switch (criterion.type) {
     case 'flavor':
@@ -172,21 +282,61 @@ export function scoreCriterion(
     case 'ease':
       return scoreEase(profile);
     case 'duration':
-      return scoreDuration(profile, criterion.values);
+      return scoreDuration(profile, context);
     case 'yield':
       return scoreYield(profile, criterion.values);
     case 'height':
       return scoreHeight(profile, criterion.values);
     case 'autoflower':
       return scoreAutoflower(profile);
+    case 'photoperiod':
+      return scorePhotoperiod(profile);
     case 'low-odor':
       return scoreLowOdor(profile);
+    case 'balance':
+      return scoreBalance(profile, criterion.values);
   }
 }
 
 export function toMatchPercent(average: number): number {
   const raw = BAND_OFFSET + average * BAND_SPAN;
   return Math.round(Math.min(BAND_MAX, Math.max(BAND_MIN, raw)));
+}
+
+/**
+ * How prominent the chosen traits are inside a strain's own profile.
+ *
+ * Returns the best rank (0 = that strain's top note) among the values the user
+ * picked, or the family size when the strain lacks every chosen value. Lower is
+ * more prominent.
+ *
+ * Why this exists: share alone cannot separate two strains where the same note
+ * is 24% of each profile but is the leading note in one and a supporting note in
+ * the other. It is a tiebreaker only — it never changes a match percentage.
+ */
+function criterionProminence(
+  profile: StrainProfile,
+  criterion: Criterion
+): number {
+  const family =
+    criterion.type === 'flavor'
+      ? 'flavor'
+      : criterion.type === 'effects'
+        ? 'effect'
+        : null;
+
+  if (!family) return 0;
+
+  const entries = Object.entries(profile.traits)
+    .filter(([key]) => key.startsWith(`${family}:`))
+    .sort((a, b) => b[1] - a[1]);
+
+  let best = entries.length;
+  for (const value of criterion.values) {
+    const index = entries.findIndex(([key]) => key === `${family}:${value}`);
+    if (index >= 0 && index < best) best = index;
+  }
+  return best;
 }
 
 /**
@@ -198,9 +348,23 @@ export function toMatchPercent(average: number): number {
  * reference still shapes what surfaces. A reference run with no criteria ranks
  * purely by similarity — naming a strain is itself a preference.
  *
+ * Seed type is a filter, not a scoring signal: "Autoflowers only" must exclude
+ * photoperiods outright rather than out-vote them inside an average. Both type
+ * criteria together describe the union ("auto or photo"), which is no
+ * restriction at all, so that case keeps every type.
+ *
  * Criteria are unweighted within the criteria half. Weighting by revealed
  * priority (profile_category_priority) is a later increment and must stay
  * explainable when it arrives.
+ *
+ * Sort order is deliberate:
+ *
+ *   1. Unrounded score. Sorting on the displayed integer let a 36% share rank
+ *      above a 38% one when both rounded to the same percentage.
+ *   2. Prominence. Genuine ties break toward the strain where the chosen note
+ *      leads its profile rather than merely appearing in it.
+ *
+ * Neither step changes what the UI displays; they decide order among equals.
  */
 export function rankMatches(
   profiles: StrainProfile[],
@@ -209,38 +373,83 @@ export function rankMatches(
 ): MatchResult[] {
   if (criteria.length === 0 && !reference) return [];
 
-  const candidates = reference
-    ? profiles.filter((profile) => profile.id !== reference.id)
-    : profiles;
+  const filter = seedTypeFilter(criteria);
 
-  return candidates
-    .map((profile) => {
-      const traitScores: Partial<Record<TraitType, number>> = {};
-      let criteriaAverage = 0;
+  const candidates = profiles.filter((profile) => {
+    if (reference && profile.id === reference.id) return false;
+    return filter === null || profile.seedType === filter;
+  });
 
-      for (const criterion of criteria) {
-        const score = scoreCriterion(profile, criterion);
-        traitScores[criterion.type] = score;
+  // Cross-type speed cannot be read against the reference: an autoflower's
+  // seed-to-harvest weeks and a photoperiod's flowering weeks are different
+  // units. When the run forces the opposite type, rank on the other criteria.
+  const speedComparable = canCompareSpeed(reference?.seedType ?? null, filter);
+
+  const context: ScoreContext = {
+    referenceSeedType: reference?.seedType ?? null,
+    hasReference: Boolean(reference),
+    mixedSeedTypes: filter === null,
+  };
+
+  const scored = candidates.map((profile) => {
+    const traitScores: Partial<Record<TraitType, number>> = {};
+    let criteriaAverage = 0;
+    let scoredCount = 0;
+    let prominence = 0;
+
+    for (const criterion of criteria) {
+      const skipSpeed =
+        criterion.type === 'duration' && !speedComparable;
+
+      // Score every criterion for the explanation, but only the comparable
+      // ones decide the average.
+      const score = scoreCriterion(profile, criterion, context);
+      traitScores[criterion.type] = score;
+
+      if (!skipSpeed) {
         criteriaAverage += score;
+        scoredCount += 1;
+        prominence += criterionProminence(profile, criterion);
       }
+    }
 
-      if (criteria.length > 0) criteriaAverage /= criteria.length;
+    if (scoredCount > 0) {
+      criteriaAverage /= scoredCount;
+      prominence /= scoredCount;
+    }
 
-      let combined: number;
+    let combined: number;
 
-      if (!reference) {
-        combined = criteriaAverage;
-      } else if (criteria.length === 0) {
-        combined = strainSimilarity(reference, profile);
-      } else {
-        combined = criteriaAverage * 0.65 + strainSimilarity(reference, profile) * 0.35;
-      }
+    if (!reference) {
+      combined = criteriaAverage;
+    } else if (scoredCount === 0) {
+      // Nothing comparable left to score: similarity to the reference is the
+      // only honest signal ("closest match in the other traits").
+      combined = strainSimilarity(reference, profile);
+    } else {
+      combined =
+        criteriaAverage * 0.65 + strainSimilarity(reference, profile) * 0.35;
+    }
 
-      return {
-        strainId: profile.id,
-        matchPercent: toMatchPercent(combined),
-        traitScores,
-      };
-    })
-    .sort((a, b) => b.matchPercent - a.matchPercent);
+    return {
+      strainId: profile.id,
+      combined,
+      prominence,
+      matchPercent: toMatchPercent(combined),
+      traitScores,
+    };
+  });
+
+  return scored
+    .sort(
+      (a, b) =>
+        b.combined - a.combined ||
+        a.prominence - b.prominence ||
+        b.matchPercent - a.matchPercent
+    )
+    .map(({ strainId, matchPercent, traitScores }) => ({
+      strainId,
+      matchPercent,
+      traitScores,
+    }));
 }

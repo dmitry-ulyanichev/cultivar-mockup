@@ -29,6 +29,7 @@ const CATEGORY_BY_CRITERION: Record<string, string> = {
   yield: 'grow',
   height: 'grow',
   autoflower: 'grow',
+  photoperiod: 'grow',
   'low-odor': 'grow',
 };
 

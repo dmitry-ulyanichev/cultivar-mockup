@@ -25,7 +25,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             </Link>
             <div className="flex items-center gap-6 text-sm text-mist-400">
               <Link href="/finder" className="hover:text-mist-100">
-                Seed finder
+                Strain finder
               </Link>
               <Link href="/account" className="hover:text-mist-100">
                 Account

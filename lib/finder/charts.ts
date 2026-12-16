@@ -1,0 +1,435 @@
+/**
+ * Chart vocabulary and math for the finder's charts.
+ *
+ * Pure and client-safe: no I/O, no `server-only`. Strain traits arrive as the
+ * same canonical keys the rest of the app uses (`flavor:citrus`,
+ * `effect:sleepy`), so catalog data and user opinions stay one vocabulary.
+ */
+
+import type { EaseBreakdown } from './types';
+import { seedTypeFilter, weeksToHarvest } from './duration';
+
+export const FLAVOR_COLORS: Record<string, string> = {
+  berries: '#9333EA',
+  caramel: '#C97A40',
+  cheese: '#EA580C',
+  chocolate: '#7F4F3E',
+  citrus: '#F59E0B',
+  cream: '#F3E5AB',
+  diesel: '#38BDF8',
+  earthy: '#9A5423',
+  flowery: '#D4B8DF',
+  fruity: '#F472B6',
+  herbs: '#86EFAC',
+  mint: '#2DD4BF',
+  nutty: '#D6A679',
+  pine: '#22A447',
+  pungent: '#65A30D',
+  sour: '#C4E538',
+  sweet: '#FACC15',
+  tropical: '#FB7185',
+  woody: '#B46218',
+};
+
+export const OTHER_FLAVOR_COLOR = '#64748B';
+
+/**
+ * Clockwise 8-effect dial: 12:00 Energetic → 4:30 Hungry → 6:00 Sleepy →
+ * 10:30 Euphoric. The order is semantic (stimulating at the top, sedating at
+ * the bottom), so it is fixed rather than alphabetical.
+ */
+export const EFFECT_CLOCK_ORDER = [
+  'energetic',
+  'uplifted',
+  'creative',
+  'hungry',
+  'sleepy',
+  'relaxed',
+  'happy',
+  'euphoric',
+] as const;
+
+export const SECONDARY_EFFECT_KEYS = ['giggly', 'talkative'] as const;
+
+export const ALL_EFFECT_KEYS = [
+  ...EFFECT_CLOCK_ORDER,
+  ...SECONDARY_EFFECT_KEYS,
+];
+
+export const titleCase = (value: string) =>
+  value.length === 0 ? value : value[0].toUpperCase() + value.slice(1);
+
+const sumFamily = (traits: Record<string, number>, family: string) =>
+  Object.entries(traits).reduce(
+    (sum, [key, weight]) =>
+      key.startsWith(`${family}:`) ? sum + Math.max(0, weight) : sum,
+    0
+  );
+
+export interface FlavorItem {
+  flavor: string;
+  percent: number;
+  exactPercent: number;
+}
+
+export function getSortedFlavors(traits: Record<string, number>): FlavorItem[] {
+  const entries = Object.entries(traits).filter(
+    ([key, weight]) => key.startsWith('flavor:') && weight > 0
+  );
+  const total = entries.reduce((sum, [, weight]) => sum + weight, 0);
+  if (total <= 0) return [];
+
+  return entries
+    .map(([key, weight]) => {
+      const exactPercent = (weight / total) * 100;
+      return {
+        flavor: key.slice('flavor:'.length),
+        percent: Math.max(1, Math.round(exactPercent)),
+        exactPercent,
+      };
+    })
+    .sort((a, b) => b.exactPercent - a.exactPercent);
+}
+
+/**
+ * Largest-remainder rounding so pie percentages always sum to 100.
+ */
+function roundPercentagesTo100(exactValues: number[]): number[] {
+  if (exactValues.length === 0) return [];
+  const floors = exactValues.map((value) => Math.floor(value));
+  let remainder = 100 - floors.reduce((sum, value) => sum + value, 0);
+
+  const ranked = exactValues
+    .map((value, index) => ({ index, fraction: value - Math.floor(value) }))
+    .sort((a, b) => b.fraction - a.fraction);
+
+  const result = [...floors];
+  for (let i = 0; i < ranked.length && remainder > 0; i++) {
+    result[ranked[i].index] += 1;
+    remainder -= 1;
+  }
+  return result;
+}
+
+export interface ChartFlavorItem extends FlavorItem {
+  flavor: string;
+  isOther?: boolean;
+  otherBreakdown?: Array<{ flavor: string; percent: number }>;
+}
+
+/**
+ * Chart-ready flavor breakdown: named notes at or above the threshold, plus
+ * any note the user selected. Two or more minor notes fold into one "Other"
+ * slice that keeps its exact breakdown.
+ */
+export function getChartFlavors(
+  traits: Record<string, number>,
+  highlighted: string[] = [],
+  minPercent = 3
+): ChartFlavorItem[] {
+  const sorted = getSortedFlavors(traits);
+  if (sorted.length === 0) return [];
+
+  const major: FlavorItem[] = [];
+  const minor: FlavorItem[] = [];
+
+  for (const item of sorted) {
+    if (item.exactPercent >= minPercent || highlighted.includes(item.flavor)) {
+      major.push(item);
+    } else {
+      minor.push(item);
+    }
+  }
+
+  // A single small note is clearer named than folded away.
+  if (minor.length === 1) {
+    major.push(minor[0]);
+    minor.length = 0;
+  }
+
+  const combined = major.map((item) => item.exactPercent);
+  const otherExact = minor.reduce((sum, item) => sum + item.exactPercent, 0);
+  if (minor.length > 0) combined.push(otherExact);
+
+  const rounded = roundPercentagesTo100(combined);
+
+  const items: ChartFlavorItem[] = major.map((item, index) => ({
+    ...item,
+    percent: Math.max(1, rounded[index]),
+  }));
+
+  if (minor.length > 0) {
+    items.push({
+      flavor: 'other',
+      exactPercent: otherExact,
+      percent: rounded[rounded.length - 1],
+      isOther: true,
+      otherBreakdown: minor.map((item) => ({
+        flavor: item.flavor,
+        percent: Math.max(1, Math.round(item.exactPercent)),
+      })),
+    });
+  }
+
+  return items;
+}
+
+export interface EffectShare {
+  effect: string;
+  raw: number;
+  percent: number;
+  exactPercent: number;
+}
+
+/**
+ * Share of each effect, measured against every effect the strain reports.
+ * Secondary effects are included in the denominator, matching the mockup, so
+ * the dial reads as a portion of the strain's whole profile.
+ */
+export function getEffectShares(
+  traits: Record<string, number>
+): Record<string, EffectShare> {
+  const total = ALL_EFFECT_KEYS.reduce(
+    (sum, effect) => sum + Math.max(0, traits[`effect:${effect}`] ?? 0),
+    0
+  );
+
+  const result: Record<string, EffectShare> = {};
+  for (const effect of ALL_EFFECT_KEYS) {
+    const raw = Math.max(0, traits[`effect:${effect}`] ?? 0);
+    const exactPercent = total > 0 ? (raw / total) * 100 : 0;
+    result[effect] = {
+      effect,
+      raw,
+      exactPercent,
+      percent: raw === 0 ? 0 : Math.max(1, Math.round(exactPercent)),
+    };
+  }
+  return result;
+}
+
+export function getSecondaryEffectShares(
+  traits: Record<string, number>
+): EffectShare[] {
+  const shares = getEffectShares(traits);
+  return SECONDARY_EFFECT_KEYS.map((effect) => shares[effect])
+    .filter((item) => item.raw > 0)
+    .sort((a, b) => b.exactPercent - a.exactPercent);
+}
+
+/**
+ * A clean, shared outer-ring ceiling across the strains being compared, so two
+ * radars are visually comparable rather than each auto-fitted to itself.
+ */
+export function getEffectRadarScaleMaxs(strains: Record<string, number>[]): number {
+  let peak = 0;
+  for (const traits of strains) {
+    const shares = getEffectShares(traits);
+    for (const effect of EFFECT_CLOCK_ORDER) {
+      if (shares[effect].exactPercent > peak) peak = shares[effect].exactPercent;
+    }
+  }
+  return Math.max(25, Math.min(100, Math.ceil(peak / 5) * 5));
+}
+
+export interface FinderHighlight {
+  label: string;
+  tone: 'positive' | 'negative';
+}
+
+/** A strain's raw speed data, as the catalog stores it. */
+export interface SpeedFacts {
+  seedType: string | null;
+  durationWeeks: number | null;
+}
+
+export interface RowHighlightInput {
+  traits: Record<string, number>;
+  criteria: { type: string; values: string[] }[];
+  referenceTraits?: Record<string, number>;
+  ease?: { easy: number } | null;
+  referenceEase?: { easy: number } | null;
+  speed?: SpeedFacts | null;
+  referenceSpeed?: SpeedFacts | null;
+}
+
+/**
+ * Rounds an ease split to integer percentages that sum to exactly 100.
+ *
+ * The stacked bar is a 100% bar: if the parts rounded to 99 the last segment
+ * would leave a visible sliver of track, and if they rounded to 101 the row
+ * would overflow its rounded corner. Largest-remainder keeps the bar honest and
+ * the proportions intact.
+ *
+ * The catalog payload may already be integer shares, or may be raw weights;
+ * either way the bar needs a split that closes.
+ */
+export function normalizeEase(ease: EaseBreakdown): EaseBreakdown {
+  const keys: Array<keyof EaseBreakdown> = ['easy', 'medium', 'hard'];
+  const clean = keys.map((key) => Math.max(0, ease[key] ?? 0));
+  const total = clean.reduce((sum, value) => sum + value, 0);
+
+  if (total <= 0) return { easy: 0, medium: 0, hard: 0 };
+
+  const exact = clean.map((value) => (value / total) * 100);
+  const parts = exact.map((value) => Math.floor(value));
+  let remainder = 100 - parts.reduce((sum, value) => sum + value, 0);
+
+  const order = exact
+    .map((value, index) => ({ index, fraction: value - Math.floor(value) }))
+    .sort((a, b) => b.fraction - a.fraction);
+
+  for (let i = 0; remainder > 0; i += 1) {
+    parts[order[i % order.length].index] += 1;
+    remainder -= 1;
+  }
+
+  return { easy: parts[0], medium: parts[1], hard: parts[2] };
+}
+
+const flavorExactPercent = (traits: Record<string, number>, flavor: string) => {
+  const total = sumFamily(traits, 'flavor');
+  if (total <= 0) return 0;
+  return ((traits[`flavor:${flavor}`] ?? 0) / total) * 100;
+};
+
+/**
+ * Short "how is this different" labels for a collapsed match row.
+ *
+ * With a reference strain the labels are comparative ("More Citrus", "Less
+ * Energetic"); without one they describe the strain outright ("Strong Citrus",
+ * "No Herbs"). Thresholds are the mockup's, kept as named numbers so they can
+ * be retuned rather than rediscovered.
+ *
+ * Ease is compared on the easy share, since that is the number the user is
+ * asking about when they pick "Easy to grow" — a strain can be 70% easy and 5%
+ * hard, or 70% easy and 30% hard, and only the second deserves a warning.
+ *
+ * Speed is compared on the seed-to-harvest clock (`weeksToHarvest`) and only
+ * between strains of the same seed type, because an autoflower's cycle and a
+ * photoperiod's flowering time are not the same measurement.
+ *
+ * Only meaningful differences are emitted — a row of "Similar" noise is worse
+ * than no labels. Positives are listed before negatives.
+ */
+export function getRowHighlights({
+  traits,
+  criteria,
+  referenceTraits,
+  ease,
+  referenceEase,
+  speed,
+  referenceSpeed,
+}: RowHighlightInput): FinderHighlight[] {
+  const positives: FinderHighlight[] = [];
+  const negatives: FinderHighlight[] = [];
+  const seen = new Set<string>();
+
+  const push = (label: string, tone: 'positive' | 'negative') => {
+    if (seen.has(label)) return;
+    seen.add(label);
+    (tone === 'positive' ? positives : negatives).push({ label, tone });
+  };
+
+  const effectShares = getEffectShares(traits);
+  const refEffectShares = referenceTraits
+    ? getEffectShares(referenceTraits)
+    : null;
+
+  for (const criterion of criteria) {
+    if (criterion.type === 'flavor') {
+      for (const flavor of criterion.values) {
+        const name = titleCase(flavor);
+        const candPct = flavorExactPercent(traits, flavor);
+
+        if (referenceTraits) {
+          const refPct = flavorExactPercent(referenceTraits, flavor);
+          const diff = candPct - refPct;
+          if (diff >= 4 || (candPct >= 8 && refPct === 0)) {
+            push(`More ${name}`, 'positive');
+          } else if (diff <= -4 || (candPct === 0 && refPct > 0)) {
+            push(`Less ${name}`, 'negative');
+          }
+          continue;
+        }
+
+        if (candPct >= 14) push(`Strong ${name}`, 'positive');
+        else if (candPct >= 6) push(`${name} notes`, 'positive');
+        else if (candPct === 0) push(`No ${name}`, 'negative');
+      }
+    }
+
+    if (criterion.type === 'effects') {
+      for (const effect of criterion.values) {
+        const name = titleCase(effect);
+        const candPct = effectShares[effect]?.exactPercent ?? 0;
+
+        if (refEffectShares) {
+          const refPct = refEffectShares[effect]?.exactPercent ?? 0;
+          const diff = candPct - refPct;
+          if (diff >= 3.5 || (candPct >= 8 && refPct === 0)) {
+            push(`More ${name}`, 'positive');
+          } else if (diff <= -3.5 || (candPct === 0 && refPct > 0)) {
+            push(`Less ${name}`, 'negative');
+          }
+          continue;
+        }
+
+        if (candPct >= 14) push(`Strong ${name}`, 'positive');
+        else if (candPct <= 3) push(`Low ${name}`, 'negative');
+      }
+    }
+
+    if (criterion.type === 'ease' && ease) {
+      // Thresholds from the mockup: 7 points of easy share is a felt
+      // difference, and 70% is the point where "easy" is the honest label.
+      if (referenceEase) {
+        const diff = ease.easy - referenceEase.easy;
+        if (diff >= 7) push('Easier to grow', 'positive');
+        else if (diff <= -7) push('Harder to grow', 'negative');
+      } else if (ease.easy >= 70) {
+        push('Easy to grow', 'positive');
+      } else if (ease.easy < 45) {
+        push('More demanding', 'negative');
+      }
+    }
+
+    if (criterion.type === 'duration' && speed) {
+      const nativeWeeks = speed.durationWeeks;
+      if (nativeWeeks === null) continue;
+
+      if (referenceSpeed) {
+        // Only a same-type reference gives a comparable number: both use the
+        // same metric, so the raw weeks compare directly.
+        if (speed.seedType !== referenceSpeed.seedType) continue;
+        const referenceWeeks = referenceSpeed.durationWeeks;
+        if (referenceWeeks === null) continue;
+
+        if (referenceWeeks - nativeWeeks >= 0.7) push('Faster harvest', 'positive');
+        else if (nativeWeeks - referenceWeeks >= 0.7) {
+          push('Longer cycle', 'negative');
+        }
+        continue;
+      }
+
+      // With one seed type in play, "fast" means fast for that type: a
+      // photoperiod is judged on its flowering time, the number its grower
+      // actually plans around. Across both types, the shared harvest clock is
+      // the only fair comparison, so the thresholds move with it.
+      const singleType = seedTypeFilter(criteria);
+      const weeks =
+        singleType === null
+          ? weeksToHarvest(speed.seedType, nativeWeeks)
+          : nativeWeeks;
+      if (weeks === null) continue;
+
+      const fastCut = singleType === 'Photoperiod' ? 7.8 : 9.5;
+      const slowCut = singleType === 'Photoperiod' ? 10.5 : 12;
+
+      if (weeks <= fastCut) push('Fast harvest', 'positive');
+      else if (weeks >= slowCut) push('Longer cycle', 'negative');
+    }
+  }
+
+  return [...positives, ...negatives];
+}

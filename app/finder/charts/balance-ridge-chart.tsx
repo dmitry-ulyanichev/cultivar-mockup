@@ -1,0 +1,433 @@
+'use client';
+
+import { useId, useMemo, useRef, useState } from 'react';
+import {
+  SPECTRUM_BALANCED,
+  SPECTRUM_INDICA,
+  SPECTRUM_SATIVA,
+  balanceLabel,
+  spectrumColor,
+} from './balance-spectrum';
+
+/**
+ * Sativa–indica balance ridge for the match comparison, following the mockup's
+ * profile chart and its grow-metric ridges: a distribution ridge, a typical
+ * range, an average pin with a value pill, an axis, and a typical summary.
+ *
+ * The mockup draws a consensus ridge from smoke-report votes and, for catalog
+ * strains without votes, a synthetic spread around the curated ratio. The finder
+ * only has the curated ratio, so this uses that same synthetic spread — there is
+ * no vote history to plot. Hover detail is therefore density-based ("Typical
+ * range", "Less common"), never a share of a consensus that does not exist.
+ *
+ * Axis direction matches the profile page: 100% sativa on the left, 100%
+ * indica on the right.
+ */
+
+const VIEW_W = 460;
+const VIEW_H = 148;
+const PAD_X = 12;
+const RIDGE_TOP = 30;
+const BASE_Y = 114;
+const PLOT_W = VIEW_W - PAD_X * 2;
+const PEAK_H = BASE_Y - RIDGE_TOP;
+
+/**
+ * Charts shrink to fit their column but never stretch past their natural size:
+ * the results column can be much wider than a chart should be, and a stretched
+ * viewBox would scale the axis labels up to body-text size.
+ */
+const MAX_WIDTH = 460;
+
+const BANDWIDTH = 5.4;
+
+/** Offsets and weights of the mockup's catalog fallback spread, in points. */
+const SPREAD_OFFSETS = [
+  { offset: -15, weight: 1 },
+  { offset: -10, weight: 2 },
+  { offset: -5, weight: 4 },
+  { offset: 0, weight: 6 },
+  { offset: 5, weight: 5 },
+  { offset: 10, weight: 3 },
+  { offset: 15, weight: 1 },
+];
+
+/** Weighted percentile over discrete points; 0.5 is the median. */
+function weightedPercentile(
+  points: Array<{ value: number; weight: number }>,
+  fraction: number
+): number {
+  const sorted = [...points].sort((a, b) => a.value - b.value);
+  const total = sorted.reduce((sum, point) => sum + point.weight, 0);
+  if (total <= 0) return 50;
+  const target = total * fraction;
+  let cumulative = 0;
+  for (const point of sorted) {
+    cumulative += point.weight;
+    if (cumulative >= target) return point.value;
+  }
+  return sorted[sorted.length - 1].value;
+}
+
+/**
+ * Typical range in points, named from whichever side it sits on — the mockup's
+ * profile chart formats this the same way.
+ */
+function typicalRangeLabel(lowIndica: number, highIndica: number): string {
+  const lo = Math.round(lowIndica);
+  const hi = Math.round(highIndica);
+  if (lo >= 55) return `${lo}–${hi}% Indica`;
+  if (hi <= 45) return `${100 - hi}–${100 - lo}% Sativa`;
+  return `${balanceLabel(100 - lo)} to ${balanceLabel(100 - hi)}`;
+}
+
+function buildSpread(sativaRatio: number) {
+  const indicaCenter = Math.max(5, Math.min(95, 100 - sativaRatio));
+
+  const points = SPREAD_OFFSETS.map(({ offset, weight }) => ({
+    value: Math.max(0, Math.min(100, indicaCenter + offset)),
+    weight,
+  }));
+
+  return {
+    points,
+    totalWeight: points.reduce((sum, point) => sum + point.weight, 0),
+    typicalLow: weightedPercentile(points, 0.25),
+    typicalHigh: weightedPercentile(points, 0.75),
+  };
+}
+
+export function BalanceRidgeChart({
+  sativaRatio,
+  className = '',
+}: {
+  /** Percentage of sativa, 0–100. */
+  sativaRatio: number;
+  className?: string;
+}) {
+  const uid = useId();
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [hoverIndica, setHoverIndica] = useState<number | null>(null);
+
+  const sativa = Math.max(0, Math.min(100, sativaRatio));
+  const indica = 100 - sativa;
+  const markerColor = spectrumColor(sativa);
+
+  const spread = useMemo(() => buildSpread(sativa), [sativa]);
+
+  const { areaPath, strokePath, densityAt } = useMemo(() => {
+    const evalDensity = (x: number) => {
+      let sum = 0;
+      for (const point of spread.points) {
+        const z = (x - point.value) / BANDWIDTH;
+        sum += point.weight * Math.exp(-0.5 * z * z);
+      }
+      return sum / spread.totalWeight;
+    };
+
+    const steps = 180;
+    const samples: number[] = [];
+    let maxDensity = 0;
+    for (let i = 0; i <= steps; i += 1) {
+      const density = evalDensity((i / steps) * 100);
+      if (density > maxDensity) maxDensity = density;
+      samples.push(density);
+    }
+
+    const safeMax = maxDensity > 0 ? maxDensity : 1;
+    const toX = (value: number) => PAD_X + (value / 100) * PLOT_W;
+
+    const line = samples
+      .map((density, index) => {
+        const x = toX((index / steps) * 100);
+        const y = BASE_Y - (density / safeMax) * PEAK_H;
+        return `${index === 0 ? 'M' : 'L'} ${x.toFixed(2)} ${y.toFixed(2)}`;
+      })
+      .join(' ');
+
+    return {
+      strokePath: line,
+      areaPath: `${line} L ${(PAD_X + PLOT_W).toFixed(2)} ${BASE_Y} L ${PAD_X} ${BASE_Y} Z`,
+      densityAt: (value: number) => evalDensity(value) / safeMax,
+    };
+  }, [spread]);
+
+  const clampX = (value: number) => PAD_X + (value / 100) * PLOT_W;
+  const pinX = clampX(indica);
+  const pinY = BASE_Y - densityAt(indica) * PEAK_H;
+
+  const typicalX1 = clampX(spread.typicalLow);
+  const typicalX2 = clampX(spread.typicalHigh);
+  const typicalAccent = spectrumColor(100 - (spread.typicalLow + spread.typicalHigh) / 2);
+
+  const pillFor = (text: string, centerX: number, pinTop: number) => {
+    const height = 20;
+    const width = Math.max(62, text.length * 6.4 + 16);
+    const x = Math.max(PAD_X, Math.min(VIEW_W - PAD_X - width, centerX - width / 2));
+    return { text, x, y: Math.max(0, pinTop - height - 9), width, height };
+  };
+
+  const restPill = pillFor(balanceLabel(sativa), pinX, pinY);
+
+  const hoverX = hoverIndica === null ? null : clampX(hoverIndica);
+  const hoverY =
+    hoverIndica === null ? null : BASE_Y - densityAt(hoverIndica) * PEAK_H;
+  const hoverSativa = hoverIndica === null ? null : 100 - hoverIndica;
+  const hoverColor = hoverSativa === null ? '#FFFFFF' : spectrumColor(hoverSativa);
+  const hoverPill =
+    hoverIndica === null || hoverX === null || hoverY === null
+      ? null
+      : pillFor(balanceLabel(100 - hoverIndica), hoverX, hoverY);
+
+  // Likelihood in the same plain language the grow-metric ridges use. No
+  // phantom "share of consensus".
+  const hoverDetail = (() => {
+    if (hoverIndica === null) return null;
+    const density = densityAt(hoverIndica);
+    if (density >= 0.78) return 'Peak likelihood';
+    if (hoverIndica >= spread.typicalLow && hoverIndica <= spread.typicalHigh) {
+      return 'Typical range';
+    }
+    return density >= 0.22 ? 'Less common' : 'Rare outcome';
+  })();
+
+  const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    const svgX = ((event.clientX - rect.left) / rect.width) * VIEW_W;
+    const raw = ((svgX - PAD_X) / PLOT_W) * 100;
+    setHoverIndica(Math.round(Math.max(0, Math.min(100, raw)) / 5) * 5);
+  };
+
+  const isHovering = hoverIndica !== null;
+
+  const strokeGradientId = `balance-stroke-${uid}`;
+  const fillGradientId = `balance-fill-${uid}`;
+  const fadeId = `balance-fade-${uid}`;
+
+  return (
+    <div className={`flex w-full flex-col gap-1.5 ${className}`}>
+      {/* Label and value, the same first line the grow-metric ridges use. The
+          value is the catalog's ratio, not an average of votes. */}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+        <span className="text-xs text-mist-500">Sativa / Indica</span>
+        <span className="shrink-0 font-mono text-xs tabular-nums">
+          {isHovering && hoverDetail && hoverSativa !== null ? (
+            <>
+              <span className="font-semibold" style={{ color: hoverColor }}>
+                {balanceLabel(hoverSativa)}
+              </span>
+              <span aria-hidden="true" className="px-1 text-mist-600">
+                ·
+              </span>
+              <span className="text-mist-400">{hoverDetail}</span>
+            </>
+          ) : (
+            <span className="font-semibold" style={{ color: markerColor }}>
+              {balanceLabel(sativa)}
+            </span>
+          )}
+        </span>
+      </div>
+
+      <svg
+        ref={svgRef}
+        viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
+        style={{ maxWidth: MAX_WIDTH }}
+        className="h-auto w-full cursor-crosshair touch-none select-none overflow-visible"
+        role="img"
+        aria-label={`Sativa to indica balance: ${balanceLabel(sativa)}. Typical range ${typicalRangeLabel(spread.typicalLow, spread.typicalHigh)}.`}
+        onPointerMove={handlePointerMove}
+        onPointerDown={handlePointerMove}
+        onPointerLeave={() => setHoverIndica(null)}
+      >
+        <defs>
+          <linearGradient id={strokeGradientId} x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor={SPECTRUM_SATIVA} />
+            <stop offset="50%" stopColor={SPECTRUM_BALANCED} />
+            <stop offset="100%" stopColor={SPECTRUM_INDICA} />
+          </linearGradient>
+
+          <linearGradient id={fillGradientId} x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor={SPECTRUM_SATIVA} stopOpacity="0.42" />
+            <stop offset="50%" stopColor={SPECTRUM_BALANCED} stopOpacity="0.4" />
+            <stop offset="100%" stopColor={SPECTRUM_INDICA} stopOpacity="0.48" />
+          </linearGradient>
+
+          <linearGradient id={fadeId} x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="#FFFFFF" stopOpacity="1" />
+            <stop offset="85%" stopColor="#FFFFFF" stopOpacity="0.42" />
+            <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.14" />
+          </linearGradient>
+          <mask id={`${fadeId}-mask`}>
+            <rect
+              x={PAD_X}
+              y={RIDGE_TOP - 8}
+              width={PLOT_W}
+              height={PEAK_H + 10}
+              fill={`url(#${fadeId})`}
+            />
+          </mask>
+        </defs>
+
+        {/* Quarter guides, with the balanced midpoint dashed. */}
+        {[25, 50, 75].map((percent) => (
+          <line
+            key={percent}
+            x1={clampX(percent)}
+            y1={RIDGE_TOP}
+            x2={clampX(percent)}
+            y2={BASE_Y}
+            stroke={
+              percent === 50 ? 'rgba(52, 211, 153, 0.24)' : 'rgba(255, 255, 255, 0.06)'
+            }
+            strokeWidth={1}
+            strokeDasharray={percent === 50 ? '3 3' : undefined}
+          />
+        ))}
+
+        <path d={areaPath} fill={`url(#${fillGradientId})`} mask={`url(#${fadeId}-mask)`} />
+        <path
+          d={strokePath}
+          fill="none"
+          stroke={`url(#${strokeGradientId})`}
+          strokeWidth={2.4}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+
+        <line
+          x1={PAD_X}
+          y1={BASE_Y}
+          x2={PAD_X + PLOT_W}
+          y2={BASE_Y}
+          stroke="rgba(255, 255, 255, 0.14)"
+          strokeWidth={1.5}
+        />
+
+        {/* Typical range along the baseline. */}
+        <rect
+          x={typicalX1}
+          y={BASE_Y - 2.2}
+          width={Math.max(4, typicalX2 - typicalX1)}
+          height={4.4}
+          rx={2.2}
+          fill={typicalAccent}
+          opacity={0.95}
+        />
+
+        {/* Pin and value pill, dimmed while scrubbing. */}
+        <g
+          style={{
+            opacity: isHovering ? 0.38 : 1,
+            transition: 'opacity 140ms ease',
+          }}
+        >
+          <line
+            x1={pinX}
+            y1={pinY}
+            x2={pinX}
+            y2={BASE_Y + 4}
+            stroke="#FFFFFF"
+            strokeWidth={2}
+            strokeLinecap="round"
+          />
+          <circle cx={pinX} cy={pinY} r={5} fill="#FFFFFF" stroke="#0D0F12" strokeWidth={2} />
+          {!isHovering && (
+            <>
+              <rect
+                x={restPill.x}
+                y={restPill.y}
+                width={restPill.width}
+                height={restPill.height}
+                rx={5}
+                fill="#1C2230"
+                stroke="rgba(255, 255, 255, 0.28)"
+                strokeWidth={1}
+              />
+              <text
+                x={restPill.x + restPill.width / 2}
+                y={restPill.y + 13.5}
+                textAnchor="middle"
+                fill="#F3F5F8"
+                fontSize={10.5}
+                fontWeight={600}
+                fontFamily="JetBrains Mono, ui-monospace, monospace"
+              >
+                {restPill.text}
+              </text>
+            </>
+          )}
+        </g>
+
+        {/* Hover scrubber. */}
+        {isHovering && hoverX !== null && hoverY !== null && hoverPill && (
+          <g className="pointer-events-none">
+            <line
+              x1={hoverX}
+              y1={hoverY}
+              x2={hoverX}
+              y2={BASE_Y + 4}
+              stroke={hoverColor}
+              strokeOpacity={0.75}
+              strokeWidth={1.6}
+              strokeDasharray="3 3"
+            />
+            <circle cx={hoverX} cy={hoverY} r={5.5} fill={hoverColor} stroke="#0D0F12" strokeWidth={2} />
+            <rect
+              x={hoverPill.x}
+              y={hoverPill.y}
+              width={hoverPill.width}
+              height={hoverPill.height}
+              rx={5}
+              fill="#1C2230"
+              stroke={hoverColor}
+              strokeOpacity={0.65}
+              strokeWidth={1}
+            />
+            <text
+              x={hoverPill.x + hoverPill.width / 2}
+              y={hoverPill.y + 13.5}
+              textAnchor="middle"
+              fill="#F3F5F8"
+              fontSize={10.5}
+              fontWeight={600}
+              fontFamily="JetBrains Mono, ui-monospace, monospace"
+            >
+              {hoverPill.text}
+            </text>
+          </g>
+        )}
+
+        {/* Spectrum ticks. */}
+        {[
+          { percent: 0, label: 'Sativa', color: SPECTRUM_SATIVA, anchor: 'start' as const },
+          { percent: 50, label: 'Balanced', color: SPECTRUM_BALANCED, anchor: 'middle' as const },
+          { percent: 100, label: 'Indica', color: SPECTRUM_INDICA, anchor: 'end' as const },
+        ].map((tick) => (
+          <text
+            key={tick.percent}
+            x={clampX(tick.percent)}
+            y={BASE_Y + 20}
+            textAnchor={tick.anchor}
+            fill={tick.color}
+            fontSize={10.5}
+            fontWeight={600}
+            fontFamily="JetBrains Mono, ui-monospace, monospace"
+          >
+            {tick.label}
+          </text>
+        ))}
+      </svg>
+
+      {/* Typical summary, and the key to reading ridge height. */}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-[11px] font-mono tabular-nums">
+        <span style={{ color: typicalAccent }} className="font-medium">
+          Typical: {typicalRangeLabel(spread.typicalLow, spread.typicalHigh)}
+        </span>
+        <span className="text-mist-600">Higher = more likely</span>
+      </div>
+    </div>
+  );
+}

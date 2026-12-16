@@ -1,40 +1,55 @@
 import { Suspense } from 'react';
 import { parseCriteria } from '@/lib/finder/options';
-import { getFinderCandidates } from '@/lib/finder/candidates';
+import { getFinderReference, runFinder } from '@/lib/finder/query';
+import { isUuid } from '@/lib/cookies';
+import type { Criterion } from '@/lib/finder/scoring';
+import type {
+  FinderMatchesResponse,
+  FinderStrainSummary,
+} from '@/lib/finder/types';
 import { ConversationalFinder } from './conversational-finder';
+import { ModuleSkeleton } from './module-skeleton';
 
 /**
- * The finder.
+ * The strain finder.
  *
  * Criteria and the reference strain live in the URL so a result set stays
- * shareable, but ranking happens on the client so the conversational UI can
- * re-rank on every pill tap. The server ships the catalog and reads the initial
- * state; it is not consulted for scoring.
+ * shareable. The server reads that URL and returns the first page of matches;
+ * after that the client asks `/api/finder/matches` for each change, so the
+ * catalog is never shipped to the browser.
  *
  * With Cache Components enabled, `searchParams` is request-time data and must be
- * read inside Suspense. The heading is part of the static shell.
+ * read inside Suspense. The module frame itself is drawn by the client
+ * component, because its header collapses once the run has input.
  */
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
 export const metadata = {
-  title: 'Seed finder',
+  title: 'Strain finder',
 };
 
-function WorkspaceSkeleton() {
-  return (
-    <div className="grid gap-10 lg:grid-cols-[24rem_1fr]">
-      <div className="h-96 animate-pulse rounded-xl border border-white/10 bg-ink-900" />
-      <div className="flex flex-col gap-3">
-        {[0, 1, 2, 3].map((index) => (
-          <div
-            key={index}
-            className="h-28 animate-pulse rounded-xl border border-white/10 bg-ink-900"
-          />
-        ))}
-      </div>
-    </div>
-  );
+async function loadInitialState(
+  params: SearchParams
+): Promise<{
+  criteria: Criterion[];
+  referenceId: string | null;
+  reference: FinderStrainSummary | null;
+  matches: FinderMatchesResponse;
+}> {
+  const criteria = parseCriteria(params);
+  const referenceParam = params.ref;
+  const referenceId =
+    typeof referenceParam === 'string' && isUuid(referenceParam)
+      ? referenceParam
+      : null;
+
+  const [matches, reference] = await Promise.all([
+    runFinder(criteria, referenceId, { limit: 5, offset: 0 }),
+    referenceId ? getFinderReference(referenceId) : Promise.resolve(null),
+  ]);
+
+  return { criteria, referenceId, reference, matches };
 }
 
 async function FinderWorkspace({
@@ -43,21 +58,16 @@ async function FinderWorkspace({
   searchParams: Promise<SearchParams>;
 }) {
   const params = await searchParams;
-  const criteria = parseCriteria(params);
-
-  const referenceParam = params.ref;
-  const referenceId =
-    typeof referenceParam === 'string' && referenceParam.length > 0
-      ? referenceParam
-      : null;
-
-  const candidates = await getFinderCandidates();
+  const { criteria, referenceId, reference, matches } = await loadInitialState(
+    params
+  );
 
   return (
     <ConversationalFinder
-      candidates={candidates}
       initialCriteria={criteria}
       initialReferenceId={referenceId}
+      initialReference={reference}
+      initialMatches={matches}
     />
   );
 }
@@ -68,25 +78,10 @@ export default function FinderPage({
   searchParams: Promise<SearchParams>;
 }) {
   return (
-    <main className="mx-auto w-full max-w-6xl px-6 py-16">
-      <header className="max-w-2xl">
-        <p className="font-mono text-xs uppercase tracking-[0.2em] text-leaf-400">
-          Seed finder
-        </p>
-        <h1 className="mt-3 font-display text-4xl font-semibold tracking-tight">
-          Tell us what matters
-        </h1>
-        <p className="mt-3 text-mist-400">
-          Name a strain you already know, or skip straight to the traits. Results
-          follow your choices exactly; nothing is reordered behind your back.
-        </p>
-      </header>
-
-      <div className="mt-10">
-        <Suspense fallback={<WorkspaceSkeleton />}>
-          <FinderWorkspace searchParams={searchParams} />
-        </Suspense>
-      </div>
+    <main className="mx-auto w-full max-w-[1360px] px-6 py-10 sm:py-14">
+      <Suspense fallback={<ModuleSkeleton />}>
+        <FinderWorkspace searchParams={searchParams} />
+      </Suspense>
     </main>
   );
 }
