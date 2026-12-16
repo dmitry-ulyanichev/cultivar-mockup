@@ -3,7 +3,8 @@
 Data-first cannabis seed discovery and strain comparison for home growers.
 
 This repository started as a design mockup and is now becoming the real
-application. The mockup is preserved in `mockup/`.
+application. The mockup is preserved in `mockup/` and remains the reference for
+look and interaction where the notes below do not say otherwise.
 
 ## Layout
 
@@ -19,20 +20,29 @@ application. The mockup is preserved in `mockup/`.
 
 ## What is built so far
 
-- **Anonymous identity.** `proxy.ts` mints an httpOnly `cultivar_profile`
+- **Anonymous identity.** `proxy.ts` mints an httpOnly `strainyard_profile`
   cookie on first visit. The profile row is created lazily; registration will
   later claim or merge it.
 - **Event ingest.** `POST /api/events` validates the payload, resolves the
   profile from the cookie, creates a server-side session, and writes the event
   and its `profile_strain_signals` projection in one transaction. Duplicate
   `viewId`s are ignored atomically.
-- **Seed finder.** `/finder` ranks the catalog from URL criteria on the server.
-  Every result carries a per-trait score breakdown. The client never computes
-  a match.
+- **Strain finder.** `/finder` asks for a reference strain, then for traits one
+  pill at a time. Pills commit immediately; results re-rank per commit. The
+  catalog is never shipped to the browser: the page serves the first page of
+  matches from URL state, and `/api/finder/matches` answers every later change.
+- **Match comparison.** Any result row expands into side-by-side charts for the
+  traits that were chosen — flavor, effects, balance, ease, and speed — with the
+  match on the left and the reference strain on the right.
 - **Strain pages.** `/strain/[legacyId]` is prerendered per strain and records
   views and dwell from the browser.
+- **Accounts and reviews.** Registration, sign-in, review submission, and
+  human moderation (see `docs/decisions.md`).
 
-### Notes on the first slice
+The home page is the finder itself. A first-time visitor has no history, so
+showing recommendations would be pretending to know them.
+
+### Notes on the implementation
 
 - `proxy.ts` replaces middleware in this Next.js version and must stay
   stateless, so it only mints the cookie; the profile row is created on first
@@ -42,9 +52,14 @@ application. The mockup is preserved in `mockup/`.
   double-count.
 - `/finder` reads `searchParams`, so its workspace streams inside `Suspense`
   while the static shell and heading prerender.
-- The finder scores the whole catalog in memory. That is correct at this size
-  (46 strains); scalar filters should move into SQL before the catalog grows
-  into the thousands.
+- Finder scoring (`lib/finder/scoring.ts`, `lib/finder/duration.ts`,
+  `lib/finder/similarity.ts`) is pure and unit-tested on the server. It loads the
+  whole catalog in memory, which is correct at 46 strains; scalar filters should
+  move into SQL before the catalog grows into the thousands.
+- The finder measures growth speed on one shared clock. Autoflower and
+  photoperiod durations are different measurements in the catalog, so
+  cross-type speed comparisons go through `weeksToHarvest` — see
+  `docs/decisions.md` §5.
 
 ## Requirements
 
@@ -63,7 +78,7 @@ npm run dev           # http://localhost:3000
 ```
 
 `/health` confirms the app can reach the database. `npm run test` runs the
-scoring unit tests.
+finder unit tests; `npm run lint` is the TypeScript check.
 
 ### Open it via `localhost`, not `127.0.0.1`
 
@@ -73,7 +88,6 @@ server advertises `localhost` makes client components look dead: pills do not
 toggle, no view events are recorded. `allowedDevOrigins` in `next.config.ts`
 now permits both, but `http://localhost:3000` is the reliable choice. A
 production build has no such restriction.
-
 
 ## Database
 
@@ -90,6 +104,8 @@ production build has no such restriction.
 - Trait keys are language-neutral (`flavor:mint`, `effect:relaxed`).
 - Metric units are canonical; imperial columns are generated.
 - UGC text is stored in its original language, never pre-translated.
+- The mockup's palette and type scale are carried into `app/globals.css` as
+  theme tokens; Tailwind utilities use the `ink-`, `mist-`, and `leaf-` names.
 
 See `docs/decisions.md` before changing anything structural.
 
@@ -103,4 +119,3 @@ cd mockup && npm install && npm run dev
 
 It is reference material, not part of the application build, and is excluded
 from the root TypeScript project.
-

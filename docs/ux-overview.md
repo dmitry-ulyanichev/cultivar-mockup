@@ -10,20 +10,28 @@ StrainYard helps people choose a cannabis strain with confidence. Instead of gue
 
 The first screen is deliberately calm: the strain finder, the top menu, and little else. We do not pretend to know you yet, so we do not show recommendations.
 
+We ask the questions in plain language. If you choose a strain you know, we ask what you liked most, what else you liked, and whether you would change anything. Those answers help us find similar strains without making you repeat yourself later.
+
+## Finding a strain
+
 You can start in two ways:
 
 - Pick a strain you already know and tell us what you liked about it.
 - Skip that and choose the qualities that matter to you — flavour, effects, how easy it is to grow, how long it takes, how tall it gets, and so on.
 
-We ask the questions in plain language. If you choose a strain you know, we ask what you liked most, what else you liked, and whether you would change anything. Those answers help us find similar strains without making you repeat yourself later.
+We ask one question at a time, in plain language, and each answer becomes a pill you can see and edit. If you name a strain, the questions change to be about *that* strain — "what did the effects balance of Blue Dream feel like to you?" — rather than about strains in general.
 
-## Finding a strain
+Some answers carry a second question, but only when it genuinely changes the results. "Fast growing" asks which seed types to include, because autoflowers and photoperiods are faster for different reasons. If you already told us which type you want, we do not ask again.
 
 The finder is yours to control. Results follow the choices you make; we do not secretly change the order based on guesses about you. If you tell us you want a short, low-odour plant with fruity flavours, that is what you get.
 
 You can also tell us what you would rather avoid. If you had a bad experience with a strain, you can say so and explain why — for example, "too tall" or "I hated the mint flavour." We take those reasons seriously, but we do not blame every similar strain. One bad experience is not a verdict on a whole category.
 
 If you tell us to avoid something and then explicitly ask for it in the finder, we will point out the conflict rather than silently ignoring one of your instructions.
+
+### Comparing a result
+
+Every match can be opened to show how it lines up against the strain you named. You see the two side by side: flavour, effects, balance, how easy each is to grow, and how fast. Where a number would be misleading on its own — the two growing clocks, for example — we say which measurement we are showing rather than quietly putting them on one scale.
 
 ## Saving versus ranking
 

@@ -1,8 +1,8 @@
 # StrainYard — Data Model Reference
 
-**Status:** initial schema  
-**Last updated:** 2026-12-12  
-**Executable schema:** [`db/migrations/0001_init.sql`](../db/migrations/0001_init.sql)
+**Status:** initial schema plus catalog attributes  
+**Last updated:** 2026-12-16  
+**Executable schema:** [`db/migrations/0001_init.sql`](../db/migrations/0001_init.sql), with later migrations applied in order
 
 This document explains intent, invariants, and retention. Column types live in the SQL file.
 
@@ -15,7 +15,7 @@ This document explains intent, invariants, and retention. Column types live in t
 - Canonical trait keys are language-neutral: `flavor:mint`, `effect:relaxed`, `side_effect:anxiety`, `use:sleep`.
 - Soft deletion uses `deleted_at`. Administrative takedowns use `status = 'hidden'`.
 - Metric units are canonical. Imperial columns are generated.
-- Catalog tables (`breeders`, `strains`) are intentionally minimal placeholders; the mockup's full catalog schema is a separate workstream.
+- Catalog tables (`breeders`, `strains`, `strain_traits`) carry the scalars and trait weights the finder scores. The mockup's richer shape — full distributions, per-vote balance, smell breakdowns — is not imported; the catalog stores the median of each distribution, which is what ranking uses today.
 
 ---
 
@@ -177,6 +177,19 @@ Community reports, author appeals, and the operational review queue.
 
 ## Catalog and editorial content
 
+### `breeders` and `strains`
+The scored catalog. `breeders` carries a short uppercase `code` (2–6 characters, unique), which is the inline mnemonic the mockup shows — "Gorilla Cookies Auto (FB)".
+
+`strains` is keyed to a breeder and carries the scalars ranking uses: `seed_type`, `genetics_type`, `sativa_ratio`, `rating`, `popularity_views`, `trending_score`, `odor_level`, `ease_easy/medium/hard`, `duration_weeks`, `height_cm`, `yield_indoor_g_m2`, `yield_outdoor_g_plant`, and `tags`. `legacy_id` preserves the mockup's identifier, so the seed script is idempotent and old links can be mapped later.
+
+Two field-level caveats matter for correctness:
+
+- **`duration_weeks` has two meanings.** It is seed-to-harvest for autoflowers and flowering time only for photoperiods. Code that compares speed across seed types must convert through `weeksToHarvest` (see `docs/decisions.md` §5.4).
+- **Ease is a split, not a score.** `ease_easy`, `ease_medium`, and `ease_hard` are grower shares that sum to 100; ranking weighs the easy share against the hard share rather than picking one number.
+
+### `strain_traits`
+Flavor and effect weights using the same canonical keys as user opinions (`flavor:berries`, `effect:relaxed`), so catalog data and opinion data are queried identically. One key convention for both is the point.
+
 ### `curated_lists` / `curated_list_items`
 The mockup's carousels ("Most Viewed," "Trending," "Purple Strains") are editorial lists. A list row stores its editorial identity (`slug`, `kind`, `sort_mode`) and its source-language text; other locales live in `content_translations`, not as parallel columns. A list is one entity with a stable slug shared across locales, so links work in every language.
 
@@ -231,3 +244,5 @@ Raw partitions are dropped only after their snapshot commits.
 8. Exact user coordinates are never persisted.
 9. Strikes require human confirmation.
 10. Projections are durable; raw events are not.
+11. Ease shares (`ease_easy` + `ease_medium` + `ease_hard`) sum to 100 when present.
+12. A breeder `code` is unique and 2–6 uppercase characters.

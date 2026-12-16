@@ -1,8 +1,8 @@
 # StrainYard — Design Decisions
 
 **Status:** living document  
-**Last updated:** 2026-12-12  
-**Scope:** user data, opinions, rankings, moderation, and outdoor climate tracking.  
+**Last updated:** 2026-12-16  
+**Scope:** user data, opinions, rankings, moderation, outdoor climate tracking, and the finder's ranking rules.  
 This is a decision record, not an implementation manual. The schema is the executable source of truth; this file explains intent.
 
 For a plain-English version, see [`ux-overview.md`](ux-overview.md). For table-level detail, see [`data-model.md`](data-model.md).
@@ -100,6 +100,54 @@ For a plain-English version, see [`ux-overview.md`](ux-overview.md). For table-l
 - "Avoid" constraints apply to both finder matches and recommendations. If an explicit finder criterion conflicts with an avoided trait, the explicit criterion wins and the user sees a warning.
 
 **Why:** search preferences and opinions are different data. Keeping them apart prevents preference guesses from contaminating strain averages.
+
+### 5.1 Where ranking happens
+
+**Decided**
+
+- Ranking runs on the server. The client asks `/api/finder/matches` whenever criteria or the reference change and receives one page of ranked rows; the catalog is never shipped to the browser.
+- The URL remains the shareable record of a run (`?flavor=citrus&ref=<uuid>`). The client keeps it in sync with `replaceState`, but local state is the source of truth for rendering.
+- Scoring loads the whole catalog into memory. That is correct at 46 strains and is the seam to move into SQL before the catalog reaches the thousands.
+
+**Why:** the mockup ranks on the client because it carries the catalog. At this size either works, but server ranking keeps the client light and lets opinion data enter scoring later without shipping it.
+
+### 5.2 Question shape
+
+**Decided**
+
+- One question at a time. A trait pill either commits immediately (single-value statements such as "Easy to grow" or "Autoflower") or opens a short follow-up panel.
+- With a reference strain, questions are phrased as opinions about that strain ("What did the effects balance of {name} feel like to you?") rather than as filters for strangers.
+- A follow-up is skipped when its answer is already known. Choosing Autoflower or Photoperiod before "Fast growing" means the seed-type question is settled and "Fast growing" commits directly.
+- Flagging a trait also flags whatever it implies. "Fast growing" commits the seed-type criterion alongside it, so the exclusion is visible in the summary rather than hidden inside the speed question.
+
+### 5.3 Seed type: exclusive filters, not scores
+
+**Decided**
+
+- Autoflower and Photoperiod are **mutually exclusive hard filters**. Selecting one clears the other.
+- Both committed at once is read as "either type" — the union, which is no restriction — rather than as an empty intersection. This is enforced when parsing the URL as well as in the UI.
+- A seed-type criterion filters candidates before scoring. It is not a soft preference averaged with other criteria, which would let a strong flavor score smuggle in an excluded type.
+
+**Why:** a strain is one or the other. Treating that as a score invites results that contradict the visible answer.
+
+### 5.4 Growth speed and the two clocks
+
+**Decided**
+
+- The catalog stores `duration_weeks` with different meanings per seed type: **seed-to-harvest** for autoflowers, **flowering time only** for photoperiods.
+- Every cross-type speed comparison goes through `weeksToHarvest`, which adds a **4-week minimum veg period** to a photoperiod's flowering time. Four weeks is a floor, not a measurement, chosen to understate the photoperiod rather than inflate it.
+- Charts keep each strain's own metric and label it ("Seed-to-harvest" / "Flowering"). Two charts share an axis only when both sides use the same metric.
+- The reference's seed type leans the ranking toward its own type when both types are eligible (a fixed score bonus). With no reference, a smaller lean favors autoflowers.
+- When the run forces the **opposite** type from the reference, the speed criterion is excluded from the ranking average rather than compared across clocks. Candidates are ranked by the remaining criteria and by similarity.
+- Similarity scoring treats duration as neutral across differing seed types, for the same reason.
+
+**Why:** sorting raw weeks would claim that an 8-week photoperiod flowers faster than a 9-week autoflower, which is false — the photoperiod still needs weeks of vegetive growth. The lean exists because "fast like the strain I already grow" is a type preference as much as a week count; it is capped so a genuinely faster plant can still win.
+
+### 5.5 Avoid-constraint warnings
+
+**Decided (unbuilt)**
+
+- If an explicit finder criterion conflicts with an avoided trait, the explicit criterion wins and the user sees a warning. The warning needs populated opinions, so it is not built yet.
 
 ---
 
