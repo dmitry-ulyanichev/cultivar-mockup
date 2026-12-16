@@ -32,7 +32,7 @@ begin
   insert into profiles (user_id, locale, unit_system) values (v_user, 'en', 'imperial') returning id into v_profile;
   insert into profiles (locale) values ('de') returning id into v_merged;
 
-  insert into breeders (name, slug) values ('Example Seeds', 'example-seeds') returning id into v_breeder;
+  insert into breeders (name, slug, code) values ('Example Seeds', 'example-seeds', 'ES') returning id into v_breeder;
 
   insert into strains (breeder_id, name, slug, seed_type, genetics_type, sativa_ratio)
     values (v_breeder, 'Smoke Test Strain', 'smoke-test-strain', 'Photoperiod', 'Sativa-dominant', 70)

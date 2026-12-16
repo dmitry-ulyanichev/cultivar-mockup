@@ -262,7 +262,7 @@ async function StrainContent({
 
       <header>
         <p className="font-mono text-xs uppercase tracking-[0.2em] text-leaf-400">
-          {strain.breeder}
+          {strain.breeder} ({strain.breederCode})
         </p>
         <h1 className="mt-2 font-display text-4xl font-semibold tracking-tight">
           {strain.name}

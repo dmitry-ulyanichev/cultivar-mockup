@@ -42,10 +42,12 @@ async function main() {
 
       if (!breederId) {
         const { rows } = await client.query<{ id: string }>(
-          `insert into breeders (name, slug) values ($1, $2)
-           on conflict (slug) do update set name = excluded.name
+          `insert into breeders (name, slug, code) values ($1, $2, $3)
+           on conflict (slug) do update
+             set name = excluded.name,
+                 code = excluded.code
            returning id`,
-          [strain.breederName, slugify(strain.breederName)]
+          [strain.breederName, slugify(strain.breederName), strain.breederCode]
         );
         breederId = rows[0].id;
         breeders.set(strain.breederName, breederId);

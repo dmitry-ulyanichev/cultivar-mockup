@@ -7,6 +7,7 @@ export interface CatalogStrain {
   name: string;
   slug: string;
   breeder: string;
+  breederCode: string;
   breederSlug: string;
   seedType: string | null;
   geneticsType: string | null;
@@ -29,6 +30,7 @@ interface StrainRow {
   name: string;
   slug: string;
   breeder: string;
+  breeder_code: string;
   breeder_slug: string;
   seed_type: string | null;
   genetics_type: string | null;
@@ -54,6 +56,7 @@ function mapRow(row: StrainRow): CatalogStrain {
     name: row.name,
     slug: row.slug,
     breeder: row.breeder,
+    breederCode: row.breeder_code,
     breederSlug: row.breeder_slug,
     seedType: row.seed_type,
     geneticsType: row.genetics_type,
@@ -73,7 +76,7 @@ function mapRow(row: StrainRow): CatalogStrain {
 
 const SELECT = `
   select s.id, s.legacy_id, s.name, s.slug,
-         b.name as breeder, b.slug as breeder_slug,
+         b.name as breeder, b.code as breeder_code, b.slug as breeder_slug,
          s.seed_type, s.genetics_type, s.sativa_ratio, s.rating,
          s.popularity_views, s.odor_level, s.ease_easy,
          s.duration_weeks, s.height_cm,
