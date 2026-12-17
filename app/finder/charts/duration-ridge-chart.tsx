@@ -141,7 +141,6 @@ export function DurationRidgeChart({
   if (durationWeeks === null) {
     return (
       <div className="flex w-full flex-col gap-1.5">
-        <span className="text-xs text-mist-500">{measure}</span>
         <p className="text-xs text-mist-500">No duration on record.</p>
       </div>
     );
@@ -161,11 +160,14 @@ export function DurationRidgeChart({
 
   const hoverDetail = (() => {
     if (hoverWeeks === null) return null;
-    const density = densityAt(hoverWeeks);
+    // Hover snaps to half-week steps; half a step catches the white pin even
+    // when the catalog duration falls between steps.
+    if (Math.abs(hoverWeeks - durationWeeks) <= 0.25) return 'Reported average';
     const inTypical =
       hoverWeeks >= spread.typicalLow && hoverWeeks <= spread.typicalHigh;
+    if (inTypical) return 'Typical';
+    const density = densityAt(hoverWeeks);
     if (density >= 0.78) return 'Peak likelihood';
-    if (inTypical) return 'Typical range';
     return density >= 0.22 ? 'Less common' : 'Rare outcome';
   })();
 
@@ -197,9 +199,9 @@ export function DurationRidgeChart({
 
   return (
     <div className="flex w-full flex-col gap-1.5">
-      {/* Measure and live readout, the same first line the other ridges use. */}
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-        <span className="text-xs text-mist-500">{measure}</span>
+      {/* Live readout, the same first line the other ridges use. The heading
+          above carries the metric name, so there is no left subtitle. */}
+      <div className="flex flex-wrap items-baseline justify-end gap-x-3 gap-y-0.5">
         <span className="shrink-0 font-mono text-xs tabular-nums">
           {isHovering && hoverDetail && hoverWeeks !== null ? (
             <>
@@ -421,46 +423,6 @@ export function DurationRidgeChart({
           {formatWeeks(spread.typicalHigh)} wks
         </span>
       </div>
-    </div>
-  );
-}
-
-/**
- * The mockup's range legend, once per comparison rather than under each chart:
- * it explains the marks, so repeating it twice would be noise.
- */
-export function DurationRangeLegend() {
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-mist-500">
-      <span className="inline-flex items-center gap-1.5">
-        <span className="relative inline-flex h-3.5 w-3 flex-col items-center justify-end">
-          <span className="h-1.5 w-1.5 rounded-full bg-mist-50 ring-1 ring-ink-950" />
-          <span className="h-2 w-[1.5px] bg-mist-50" />
-        </span>
-        <span>Average</span>
-      </span>
-      <span className="inline-flex items-center gap-1.5">
-        <span className="inline-flex h-3 w-4 flex-col items-center justify-end rounded-[2px] border-b-2 border-leaf-400 bg-leaf-400/30" />
-        <span>Typical range (middle 50%)</span>
-      </span>
-      <span className="inline-flex items-center gap-1.5">
-        <svg
-          width="18"
-          height="11"
-          viewBox="0 0 18 11"
-          fill="none"
-          aria-hidden="true"
-          className="text-leaf-400"
-        >
-          <path
-            d="M1 9.5 C4.5 9.5, 6 2, 9 2 C12 2, 13.5 9.5, 17 9.5"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-          />
-        </svg>
-        <span>Higher = more likely</span>
-      </span>
     </div>
   );
 }

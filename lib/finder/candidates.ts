@@ -171,6 +171,9 @@ export function toSummary(candidate: FinderCandidate): FinderStrainSummary {
     seedType: candidate.seedType,
     sativaRatio: candidate.sativaRatio,
     durationWeeks: candidate.durationWeeks,
+    yieldGPlant: candidate.yieldOutdoorGPlant,
+    heightCm: candidate.heightCm,
+    odorLevel: candidate.odorLevel,
     traits: candidate.traits,
     ease: candidate.ease,
   };
@@ -239,5 +242,8 @@ export async function searchStrains(
     seedType: row.seed_type,
     sativaRatio: null,
     durationWeeks: null,
+    yieldGPlant: null,
+    heightCm: null,
+    odorLevel: null,
   }));
 }

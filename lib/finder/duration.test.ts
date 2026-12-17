@@ -6,10 +6,14 @@ import {
   durationMeasure,
   durationScore,
   getWeeksScale,
-  seedTypeFilter,
   weeksToHarvest,
 } from './duration';
-import { durationQuestion, durationScopeChoices, parseCriteria } from './options';
+import { seedTypeFilter } from './seed-type';
+import {
+  parseCriteria,
+  seedTypeQuestion,
+  seedTypeScopeChoices,
+} from './options';
 
 test('autoflowers are already on a seed-to-harvest clock', () => {
   assert.equal(weeksToHarvest('Autoflower', 9), 9);
@@ -84,32 +88,32 @@ test('weeks scale survives a single value and no values', () => {
 });
 
 test('duration question frames the reference type', () => {
-  const auto = durationQuestion({
+  const auto = seedTypeQuestion('duration', {
     name: 'Quick One',
     seedType: 'Autoflower',
   });
   assert.match(auto, /Quick One is an autoflower/);
   assert.match(auto, /Include photoperiods/);
 
-  const photo = durationQuestion({
+  const photo = seedTypeQuestion('duration', {
     name: 'Blue Dream',
     seedType: 'Photoperiod',
   });
   assert.match(photo, /Blue Dream is a photoperiod/);
   assert.match(photo, /Include autoflowers/);
 
-  const none = durationQuestion(null);
+  const none = seedTypeQuestion('duration', null);
   assert.match(none, /What should the matches show/);
 });
 
 test('duration choices shrink to a yes/no once the reference pins the type', () => {
-  const auto = durationScopeChoices({ name: 'X', seedType: 'Autoflower' });
+  const auto = seedTypeScopeChoices({ name: 'X', seedType: 'Autoflower' });
   assert.deepEqual(auto.map((c) => c.value), ['both', 'autoflower']);
 
-  const photo = durationScopeChoices({ name: 'X', seedType: 'Photoperiod' });
+  const photo = seedTypeScopeChoices({ name: 'X', seedType: 'Photoperiod' });
   assert.deepEqual(photo.map((c) => c.value), ['both', 'photoperiod']);
 
-  const none = durationScopeChoices(null);
+  const none = seedTypeScopeChoices(null);
   assert.deepEqual(none.map((c) => c.value), [
     'autoflower',
     'photoperiod',

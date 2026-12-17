@@ -26,21 +26,21 @@ interface Segment {
 const SEGMENTS: Segment[] = [
   {
     key: 'easy',
-    label: 'Easy',
+    label: 'Easier',
     color: '#34D399',
     textClass: 'text-[#0B1410]',
     labelThreshold: 16,
   },
   {
     key: 'medium',
-    label: 'Medium',
+    label: 'Average',
     color: '#F59E0B',
     textClass: 'text-[#181104]',
     labelThreshold: 16,
   },
   {
     key: 'hard',
-    label: 'Hard',
+    label: 'Harder',
     color: '#F43F5E',
     textClass: 'text-white',
     labelThreshold: 14,
@@ -71,7 +71,7 @@ export function EaseStackedBar({ ease }: { ease: EaseBreakdown | null }) {
         style={{ maxWidth: MAX_WIDTH }}
         className="flex h-7 w-full overflow-hidden rounded-md border border-white/10 bg-ink-800"
         role="img"
-        aria-label={`Ease of growing: ${shares.easy}% Easy, ${shares.medium}% Medium, ${shares.hard}% Hard`}
+        aria-label={`Grow difficulty: ${shares.easy}% Easier, ${shares.medium}% Average, ${shares.hard}% Harder`}
       >
         {SEGMENTS.map((segment) => {
           const share = shares[segment.key];

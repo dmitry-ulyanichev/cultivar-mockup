@@ -24,11 +24,13 @@ import {
  * indica on the right.
  */
 
+// Geometry matches the grow-metric and duration ridges so charts placed side
+// by side share the same baseline and horizontal plot span.
 const VIEW_W = 460;
-const VIEW_H = 148;
-const PAD_X = 12;
-const RIDGE_TOP = 30;
-const BASE_Y = 114;
+const VIEW_H = 132;
+const PAD_X = 10;
+const RIDGE_TOP = 26;
+const BASE_Y = 100;
 const PLOT_W = VIEW_W - PAD_X * 2;
 const PEAK_H = BASE_Y - RIDGE_TOP;
 
@@ -183,11 +185,14 @@ export function BalanceRidgeChart({
   // phantom "share of consensus".
   const hoverDetail = (() => {
     if (hoverIndica === null) return null;
+    // Hover snaps to 5-point steps; half a step catches the white pin even
+    // when the catalog ratio falls between steps.
+    if (Math.abs(hoverIndica - indica) <= 2.5) return 'Reported average';
+    if (hoverIndica >= spread.typicalLow && hoverIndica <= spread.typicalHigh) {
+      return 'Typical';
+    }
     const density = densityAt(hoverIndica);
     if (density >= 0.78) return 'Peak likelihood';
-    if (hoverIndica >= spread.typicalLow && hoverIndica <= spread.typicalHigh) {
-      return 'Typical range';
-    }
     return density >= 0.22 ? 'Less common' : 'Rare outcome';
   })();
 
@@ -210,8 +215,7 @@ export function BalanceRidgeChart({
     <div className={`flex w-full flex-col gap-1.5 ${className}`}>
       {/* Label and value, the same first line the grow-metric ridges use. The
           value is the catalog's ratio, not an average of votes. */}
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-        <span className="text-xs text-mist-500">Sativa / Indica</span>
+      <div className="flex flex-wrap items-baseline justify-end gap-x-3 gap-y-0.5">
         <span className="shrink-0 font-mono text-xs tabular-nums">
           {isHovering && hoverDetail && hoverSativa !== null ? (
             <>
@@ -409,7 +413,7 @@ export function BalanceRidgeChart({
           <text
             key={tick.percent}
             x={clampX(tick.percent)}
-            y={BASE_Y + 20}
+            y={BASE_Y + 17}
             textAnchor={tick.anchor}
             fill={tick.color}
             fontSize={10.5}
@@ -421,12 +425,11 @@ export function BalanceRidgeChart({
         ))}
       </svg>
 
-      {/* Typical summary, and the key to reading ridge height. */}
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-[11px] font-mono tabular-nums">
+      {/* Typical summary. */}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 font-mono text-[11px] tabular-nums">
         <span style={{ color: typicalAccent }} className="font-medium">
           Typical: {typicalRangeLabel(spread.typicalLow, spread.typicalHigh)}
         </span>
-        <span className="text-mist-600">Higher = more likely</span>
       </div>
     </div>
   );

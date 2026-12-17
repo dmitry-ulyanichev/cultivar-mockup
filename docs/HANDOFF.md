@@ -42,8 +42,9 @@ The module most likely to be worked on next, so its shape is worth stating preci
 - **Pure scoring.** `lib/finder/scoring.ts` (criteria → 0..1 scores, blended with `similarity.ts` when a reference exists), `lib/finder/duration.ts` (the two growth clocks), `lib/finder/charts.ts` (chart vocabulary and row highlights), `lib/finder/options.ts` (questions, choices, URL parsing). All unit-tested; `npm run test` covers them.
 - **Seed type is a filter, not a score.** Autoflower and Photoperiod are mutually exclusive and applied before scoring. Both at once means "either type", not an empty set.
 - **Two growth clocks.** Autoflower `duration_weeks` is seed-to-harvest; photoperiod's is flowering only. Cross-type speed comparisons go through `weeksToHarvest` (+4-week veg floor). Charts keep each type's own metric and share an axis only within one metric.
-- **Charts** live in `app/finder/charts/`: flavor pies, effects radar, balance ridge, ease stacked bar, duration ridge. Each is a port of the corresponding mockup component, reduced to the data the catalog actually holds and labelled accordingly.
-- **One question at a time.** A pill commits directly or opens a short follow-up. A follow-up is skipped when its answer is already known (choosing a seed type first settles "Fast growing").
+- **Charts** live in `app/finder/charts/`: flavor pies, effects radar, balance ridge, ease stacked bar, duration ridge, grow-metric ridge (yield g/plant, height cm), odor stacked bar. Each is a port of the corresponding mockup component, reduced to the data the catalog actually holds and labelled accordingly. Charts render in fixed groups (flavor/effects; balance/yield/duration/height; odor/ease), side by side without a reference and stacked per group with one. Flavor notes below 3% fold into "Other" (named flavors are not capped); the flavor chart uses container queries to keep its pie centred on the effects dial and let a growing legend wrap below or grow downward without moving the chart centre. Effects balance, yield, duration and height share ridge geometry; the balance pair carries the shared ridge legend.
+- **One question at a time.** A pill commits directly or opens a short follow-up. A follow-up is skipped when its answer is already known (choosing a seed type first settles "Fast growing", "High yield" or "Compact height").
+- **Yield and height are levelled across seed types.** Both are stored in one unit (`yield_outdoor_g_plant`, `height_cm`), so charts share an axis; ranking and highlights apply the parity factor in `lib/finder/grow.ts` (see `docs/decisions.md` §5.5).
 
 ## Naming
 
@@ -61,8 +62,7 @@ Port the rest screen by screen, keeping each screen wired to real data rather th
 ## Next increments
 
 1. **Opinion submission** — review → `pending` → promotion of a finder draft. The largest untested part of the schema.
-2. **Remaining finder traits** — High yield and Compact height have charts mocked up but not ported; they still ship without a comparison chart.
-3. **Personalization** — the affinity projections are written but not read back.
+2. **Personalization** — the affinity projections are written but not read back.
 
 ## Open decisions (from docs/decisions.md)
 

@@ -1,11 +1,19 @@
 'use client';
 
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useReducedMotion, motion } from 'motion/react';
 import type { Criterion } from '@/lib/finder/scoring';
 import type { FinderMatchRow, FinderStrainSummary } from '@/lib/finder/types';
 import { getRowHighlights } from '@/lib/finder/charts';
-import { ComparisonChartStack, CHARTED_TRAITS } from './charts/comparison-chart-stack';
+import {
+  ComparisonChartStack,
+  CHARTED_TRAITS,
+  CHART_TITLES,
+  isChartedTrait,
+  type ChartedTrait,
+} from './charts/comparison-chart-stack';
+import { ListViewIcon, TraitViewIcon } from './chart-icons';
+import { MatchTileView } from './match-tile-view';
 
 /**
  * Ranked matches, docked to the right of the finder once there are live
@@ -20,10 +28,13 @@ interface Props {
   matches: FinderMatchRow[];
   total: number;
   loading: boolean;
-  onLoadMore: () => void;
+  onLoadMore: () => Promise<boolean | void> | void;
   criteria: Criterion[];
   reference: FinderStrainSummary | null;
 }
+
+/** Match tiles added per Load more click (keeps the two-column rows even). */
+const TILE_PAGE_SIZE = 4;
 
 function StarIcon({ className = '' }: { className?: string }) {
   return (
@@ -86,6 +97,40 @@ function ArrowUpRightIcon({ className = '' }: { className?: string }) {
   );
 }
 
+function ViewButton({
+  active,
+  label,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  label: string;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      aria-label={label}
+      title={label}
+      className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+        active
+          ? 'border-leaf-400/60 bg-leaf-400/15 text-leaf-300'
+          : 'border-transparent text-mist-500 hover:bg-white/[0.06] hover:text-mist-50'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function chartViewLabel(type: ChartedTrait) {
+  const label = type === 'duration' ? 'Grow time' : (CHART_TITLES[type] ?? type);
+  return label.charAt(0).toLowerCase() + label.slice(1);
+}
+
 export function MatchResultsPanel({
   matches,
   total,
@@ -104,15 +149,45 @@ export function MatchResultsPanel({
   const [expanded, setExpanded] = useState<{ key: string; id: string } | null>(
     null
   );
+  const [view, setView] = useState<'list' | ChartedTrait>('list');
+  const [tileShown, setTileShown] = useState<{
+    key: string;
+    count: number;
+  } | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const rowRefs = useRef<Record<string, HTMLLIElement | null>>({});
   const panelRef = useRef<HTMLDivElement>(null);
   const prefersReducedMotion = useReducedMotion();
-  const hasMore = matches.length < total;
-  const hasChartedCriteria = criteria.some(
+
+  const chartedCriteria = criteria.filter(
     (criterion) =>
-      CHARTED_TRAITS.includes(criterion.type) &&
-      criterion.values.length > 0
+      isChartedTrait(criterion.type) && criterion.values.length > 0
   );
+  const chartedTypes = CHARTED_TRAITS.filter((type) =>
+    chartedCriteria.some((criterion) => criterion.type === type)
+  );
+  const hasChartedCriteria = chartedTypes.length > 0;
+
+  // A chart view is only valid while its trait is still selected. Removing the
+  // active trait falls back to the list rather than leaving a dead view state.
+  const activeView: 'list' | ChartedTrait =
+    view !== 'list' && chartedTypes.includes(view) ? view : 'list';
+
+  // If the trait behind the current chart view is removed, drop that view for
+  // good so re-adding the trait later starts from the list rather than jumping
+  // back into tiles.
+  useEffect(() => {
+    if (view !== 'list' && !chartedTypes.includes(view)) setView('list');
+  }, [view, chartedTypes]);
+
+  // In tile view the first screen is two rows of two tiles. With a reference,
+  // its tile takes the top-right slot, so three match tiles complete the 2×2.
+  const defaultTileCount = reference ? 3 : 4;
+  const tileCount =
+    tileShown?.key === criteriaKey ? tileShown.count : defaultTileCount;
+  const visibleTileMatches = matches.slice(0, tileCount);
+  const hasMore =
+    activeView === 'list' ? matches.length < total : tileCount < total;
 
   const explicitId = expanded?.key === criteriaKey ? expanded.id : null;
 
@@ -153,26 +228,82 @@ export function MatchResultsPanel({
     setExpanded({ key: criteriaKey, id: strainId });
   };
 
+  const loadMore = async () => {
+    if (loading || loadingMore) return;
+
+    if (activeView === 'list') {
+      setLoadingMore(true);
+      try {
+        await onLoadMore();
+      } finally {
+        setLoadingMore(false);
+      }
+      return;
+    }
+
+    const nextCount = Math.min(total, tileCount + TILE_PAGE_SIZE);
+    if (nextCount <= tileCount) return;
+
+    if (matches.length < nextCount) {
+      setLoadingMore(true);
+      try {
+        const ok = await onLoadMore();
+        if (ok === false) return;
+        setTileShown({ key: criteriaKey, count: nextCount });
+      } finally {
+        setLoadingMore(false);
+      }
+      return;
+    }
+
+    setTileShown({ key: criteriaKey, count: nextCount });
+  };
+
   const hasInput = criteria.length > 0 || Boolean(reference);
 
   return (
+    // overflow-clip (not hidden) keeps the rounded corners without creating a
+    // scroll container, so the sticky chart labels can pin to the viewport.
     <div
       ref={panelRef}
-      className="overflow-hidden rounded-xl border border-white/[0.08] bg-ink-850"
+      className="overflow-clip rounded-xl border border-white/[0.08] bg-ink-850"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] px-4 py-3 sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-white/[0.07] px-4 py-3 sm:px-5">
         <h4 className="font-display text-sm font-semibold text-mist-50 sm:text-base">
           Ranked Matches
         </h4>
-        {matches.length > 0 && (
-          <span className="text-xs text-mist-500">
-            {loading
-              ? 'Ranking…'
-              : hasChartedCriteria
-                ? 'Click a strain to compare'
-                : 'Click a row to inspect profile'}
-          </span>
-        )}
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1.5">
+          {matches.length > 0 && chartedTypes.length === 0 && (
+            <span className="text-xs text-mist-500">
+              {loading ? 'Ranking…' : 'Click a row to inspect profile'}
+            </span>
+          )}
+          {chartedTypes.length > 0 && (
+            <div
+              role="group"
+              aria-label="Matches view"
+              className="flex shrink-0 items-center gap-0.5"
+            >
+              <ViewButton
+                active={activeView === 'list'}
+                label="List view"
+                onClick={() => setView('list')}
+              >
+                <ListViewIcon className="h-4 w-4" />
+              </ViewButton>
+              {chartedTypes.map((type) => (
+                <ViewButton
+                  key={type}
+                  active={activeView === type}
+                  label={`Compare by ${chartViewLabel(type)}`}
+                  onClick={() => setView(type)}
+                >
+                  <TraitViewIcon trait={type} className="h-4 w-4" />
+                </ViewButton>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {matches.length === 0 ? (
@@ -192,10 +323,22 @@ export function MatchResultsPanel({
                 : 'Try removing a trait, or pick different ones.'}
           </p>
         </div>
+      ) : activeView !== 'list' ? (
+        <MatchTileView
+          trait={activeView}
+          matches={visibleTileMatches}
+          reference={reference}
+          criteria={criteria}
+        />
       ) : (
         <ul className="divide-y divide-white/[0.06]">
           {matches.map((match, index) => {
             const isExpanded = activeId === match.strainId;
+            // Without a reference the charts have no Match / Your pick legend,
+            // so the row heading is the only place the strain name appears.
+            // Pin it while its expanded charts scroll underneath.
+            const pinHeading =
+              isExpanded && hasChartedCriteria && !reference;
             const rowHighlights = getRowHighlights({
               traits: match.traits ?? {},
               criteria,
@@ -212,6 +355,18 @@ export function MatchResultsPanel({
                     durationWeeks: reference.durationWeeks,
                   }
                 : null,
+              grow: {
+                seedType: match.seedType,
+                yieldGPlant: match.yieldGPlant,
+                heightCm: match.heightCm,
+              },
+              referenceGrow: reference
+                ? {
+                    seedType: reference.seedType,
+                    yieldGPlant: reference.yieldGPlant,
+                    heightCm: reference.heightCm,
+                  }
+                : null,
             });
 
             return (
@@ -222,7 +377,13 @@ export function MatchResultsPanel({
                 }}
                 className={isExpanded ? 'bg-leaf-400/[0.04]' : undefined}
               >
-                <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5">
+                <div
+                  className={`flex items-center justify-between gap-3 px-4 py-3 sm:px-5 ${
+                    pinHeading
+                      ? 'sticky top-0 z-20 bg-[#172125] shadow-[0_10px_18px_-14px_rgba(0,0,0,0.9)]'
+                      : ''
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={() => selectRow(match.strainId, isExpanded)}
@@ -323,15 +484,19 @@ export function MatchResultsPanel({
       {hasMore && (
         <div className="flex items-center gap-2 border-t border-white/[0.07] px-4 py-3 sm:px-5">
           <span className="font-mono text-xs tabular-nums text-mist-500">
-            Showing {matches.length} of {total}.
+            Showing{' '}
+            {activeView === 'list'
+              ? matches.length
+              : visibleTileMatches.length}{' '}
+            of {total}.
           </span>
           <button
             type="button"
-            onClick={onLoadMore}
-            disabled={loading}
+            onClick={() => void loadMore()}
+            disabled={loading || loadingMore}
             className="rounded text-xs font-medium text-leaf-300 underline-offset-2 transition-colors hover:text-leaf-300/80 hover:underline disabled:opacity-50"
           >
-            {loading ? 'Loading…' : 'Load more'}
+            {loading || loadingMore ? 'Loading…' : 'Load more'}
           </button>
         </div>
       )}

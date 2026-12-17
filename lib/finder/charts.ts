@@ -6,8 +6,15 @@
  * `effect:sleepy`), so catalog data and user opinions stay one vocabulary.
  */
 
-import type { EaseBreakdown } from './types';
-import { seedTypeFilter, weeksToHarvest } from './duration';
+import type { EaseBreakdown, OdorBreakdown } from './types';
+import { weeksToHarvest } from './duration';
+import { seedTypeFilter } from './seed-type';
+import {
+  heightTypeRatio,
+  levelHeightCm,
+  levelYieldGPlant,
+  yieldTypeRatio,
+} from './grow';
 
 export const FLAVOR_COLORS: Record<string, string> = {
   berries: '#9333EA',
@@ -243,6 +250,17 @@ export interface SpeedFacts {
   durationWeeks: number | null;
 }
 
+/**
+ * A strain's raw grow data, as the catalog stores it: g/plant and height in cm.
+ * Both are absolute catalog numbers; the highlight logic decides whether a
+ * cross-type comparison is meaningful.
+ */
+export interface GrowFacts {
+  seedType: string | null;
+  yieldGPlant: number | null;
+  heightCm: number | null;
+}
+
 export interface RowHighlightInput {
   traits: Record<string, number>;
   criteria: { type: string; values: string[] }[];
@@ -251,6 +269,8 @@ export interface RowHighlightInput {
   referenceEase?: { easy: number } | null;
   speed?: SpeedFacts | null;
   referenceSpeed?: SpeedFacts | null;
+  grow?: GrowFacts | null;
+  referenceGrow?: GrowFacts | null;
 }
 
 /**
@@ -287,6 +307,52 @@ export function normalizeEase(ease: EaseBreakdown): EaseBreakdown {
   return { easy: parts[0], medium: parts[1], hard: parts[2] };
 }
 
+/**
+ * Odor-level split for the comparison chart.
+ *
+ * The catalog stores one early-flower odor level per strain, not the mockup's
+ * full four-way smell-during-flowering distribution. This ports the mockup's
+ * fallback distribution for each level (`FALLBACK_SMELL_BY_ODOR`) and folds
+ * its "none" and "weak" buckets into one "Weaker" share: an early-flower
+ * report of no odor does not mean the plant stays odourless, only that it is
+ * likely below average.
+ */
+const ODOR_LEVEL_COUNTS: Record<
+  'low' | 'medium' | 'high',
+  { weaker: number; average: number; stronger: number }
+> = {
+  // Mockup fallback counts: none+weak=72, medium=22, strong=6.
+  low: { weaker: 72, average: 22, stronger: 6 },
+  // none+weak=30, medium=50, strong=20.
+  medium: { weaker: 30, average: 50, stronger: 20 },
+  // none+weak=9, medium=28, strong=63.
+  high: { weaker: 9, average: 28, stronger: 63 },
+};
+
+export function normalizeOdor(odorLevel: string | null): OdorBreakdown | null {
+  if (!odorLevel) return null;
+  const key = odorLevel.toLowerCase() as keyof typeof ODOR_LEVEL_COUNTS;
+  const counts = ODOR_LEVEL_COUNTS[key];
+  if (!counts) return null;
+
+  const values = [counts.weaker, counts.average, counts.stronger];
+  const total = values.reduce((sum, value) => sum + value, 0);
+  if (total <= 0) return null;
+
+  const exact = values.map((value) => (value / total) * 100);
+  const parts = exact.map((value) => Math.floor(value));
+  let remainder = 100 - parts.reduce((sum, value) => sum + value, 0);
+  const order = exact
+    .map((value, index) => ({ index, fraction: value - Math.floor(value) }))
+    .sort((a, b) => b.fraction - a.fraction);
+  for (let i = 0; remainder > 0; i += 1) {
+    parts[order[i % order.length].index] += 1;
+    remainder -= 1;
+  }
+
+  return { weaker: parts[0], average: parts[1], stronger: parts[2] };
+}
+
 const flavorExactPercent = (traits: Record<string, number>, flavor: string) => {
   const total = sumFamily(traits, 'flavor');
   if (total <= 0) return 0;
@@ -320,6 +386,8 @@ export function getRowHighlights({
   referenceEase,
   speed,
   referenceSpeed,
+  grow,
+  referenceGrow,
 }: RowHighlightInput): FinderHighlight[] {
   const positives: FinderHighlight[] = [];
   const negatives: FinderHighlight[] = [];
@@ -428,6 +496,76 @@ export function getRowHighlights({
 
       if (weeks <= fastCut) push('Fast harvest', 'positive');
       else if (weeks >= slowCut) push('Longer cycle', 'negative');
+    }
+
+    if (criterion.type === 'yield' && grow) {
+      const grams = grow.yieldGPlant;
+      if (grams === null) continue;
+
+      if (referenceGrow) {
+        // Raw grams compare across seed types in the same direction, but not on
+        // the same scale: the gap between the types is a systematic difference,
+        // so the same parity factor that levels ranking is applied here too.
+        // Without it, every photoperiod looks like a yield upgrade over an
+        // autoflower and the label carries no information.
+        const referenceGrams = referenceGrow.yieldGPlant;
+        if (referenceGrams === null) continue;
+
+        const candidateLevel = levelYieldGPlant(grow.seedType, grams);
+        const referenceLevel = levelYieldGPlant(
+          referenceGrow.seedType,
+          referenceGrams
+        );
+        if (candidateLevel === null || referenceLevel === null) continue;
+
+        const ratio = referenceLevel > 0 ? candidateLevel / referenceLevel : 1;
+        if (ratio >= 1.12) push('Higher yield', 'positive');
+        else if (ratio <= 0.88) push('Lower yield', 'negative');
+        continue;
+      }
+
+      // No reference: compare against the strain's own type's typical. A single
+      // raw-gram cut would call every photoperiod high-yield and no autoflower;
+      // a single levelled cut (the parity scale still leaves types 2x apart)
+      // would do nearly the same. These ratios select roughly a sixth of the
+      // catalog at each end, evenly split across types.
+      const ratio = yieldTypeRatio(grow.seedType, grams);
+      if (ratio === null) continue;
+      if (ratio >= 1.25) push('High yield', 'positive');
+      else if (ratio <= 0.75) push('Modest yield', 'negative');
+    }
+
+    if (criterion.type === 'height' && grow) {
+      const cm = grow.heightCm;
+      if (cm === null) continue;
+
+      if (referenceGrow) {
+        const referenceCm = referenceGrow.heightCm;
+        if (referenceCm === null) continue;
+
+        // Height is compared on the levelled scale for the same reason as
+        // yield: a compact autoflower and a typical photoperiod are not the
+        // same measurement of "compact", and the label should say which is
+        // genuinely shorter for its type.
+        const candidateLevel = levelHeightCm(grow.seedType, cm);
+        const referenceLevel = levelHeightCm(referenceGrow.seedType, referenceCm);
+        if (candidateLevel === null || referenceLevel === null) continue;
+
+        if (referenceLevel - candidateLevel >= 10) {
+          push('More compact', 'positive');
+        } else if (candidateLevel - referenceLevel >= 10) {
+          push('Taller plant', 'negative');
+        }
+        continue;
+      }
+
+      // No reference: "compact" is relative to the strain's own type, for the
+      // same reason yield is. 80 cm is compact for an autoflower but ordinary
+      // for a photoperiod; 125 cm is tall for either.
+      const ratio = heightTypeRatio(grow.seedType, cm);
+      if (ratio === null) continue;
+      if (ratio <= 0.85) push('Compact height', 'positive');
+      else if (ratio >= 1.2) push('Tall plant', 'negative');
     }
   }
 

@@ -316,3 +316,116 @@ test('balance treats a missing ratio as neutral, not worst', () => {
   assert.equal(unknownScore.traitScores.balance, 0.5);
   assert.ok(unknownScore.traitScores.balance! > farScore.traitScores.balance!);
 });
+
+test('yield ranks both seed types on one levelled scale without saturating', () => {
+  const bestAuto = profile({
+    id: 'best-auto',
+    seedType: 'Autoflower',
+    yieldOutdoorGPlant: 230,
+  });
+  const weakPhoto = profile({
+    id: 'weak-photo',
+    seedType: 'Photoperiod',
+    yieldOutdoorGPlant: 610,
+  });
+  const midPhoto = profile({
+    id: 'mid-photo',
+    seedType: 'Photoperiod',
+    yieldOutdoorGPlant: 950,
+  });
+  const biggestPhoto = profile({
+    id: 'biggest-photo',
+    seedType: 'Photoperiod',
+    yieldOutdoorGPlant: 1650,
+  });
+
+  const results = rankMatches(
+    [bestAuto, weakPhoto, midPhoto, biggestPhoto],
+    [{ type: 'yield', values: ['any'] }]
+  );
+  assert.deepEqual(
+    results.map((r) => r.strainId),
+    ['biggest-photo', 'mid-photo', 'best-auto', 'weak-photo']
+  );
+
+  // The top of the catalog must not flatten into ties.
+  const byId = new Map(results.map((r) => [r.strainId, r.traitScores.yield!]));
+  assert.ok(byId.get('biggest-photo')! > byId.get('mid-photo')!);
+  assert.ok(byId.get('mid-photo')! > byId.get('weak-photo')!);
+});
+
+test('yield scores are monotonic in grams within a seed type', () => {
+  const at = (grams: number) =>
+    scoreCriterion(profile({ yieldOutdoorGPlant: grams }), {
+      type: 'yield',
+      values: ['any'],
+    });
+
+  const grams = [150, 300, 610, 950, 1300, 1650];
+  for (let i = 1; i < grams.length; i += 1) {
+    assert.ok(
+      at(grams[i]) > at(grams[i - 1]),
+      `${grams[i]} g should outrank ${grams[i - 1]} g`
+    );
+  }
+});
+
+test('height ranks both seed types on one levelled compactness scale', () => {
+  const compactAuto = profile({
+    id: 'compact-auto',
+    seedType: 'Autoflower',
+    heightCm: 60,
+  });
+  const typicalAuto = profile({
+    id: 'typical-auto',
+    seedType: 'Autoflower',
+    heightCm: 92,
+  });
+  const typicalPhoto = profile({
+    id: 'typical-photo',
+    seedType: 'Photoperiod',
+    heightCm: 110,
+  });
+  const tallPhoto = profile({
+    id: 'tall-photo',
+    seedType: 'Photoperiod',
+    heightCm: 144,
+  });
+
+  const results = rankMatches(
+    [tallPhoto, typicalPhoto, typicalAuto, compactAuto],
+    [{ type: 'height', values: ['any'] }]
+  );
+  assert.deepEqual(
+    results.map((r) => r.strainId),
+    ['compact-auto', 'typical-auto', 'typical-photo', 'tall-photo']
+  );
+});
+
+test('yield and height still rank when the reference is the other seed type', () => {
+  // Speed is skipped across types because the clocks differ, but yield and
+  // height share one unit and one levelled scale, so they must still decide
+  // the order.
+  const autoReference = profile({ id: 'ref', seedType: 'Autoflower' });
+  const heavyPhoto = profile({
+    id: 'heavy-photo',
+    seedType: 'Photoperiod',
+    yieldOutdoorGPlant: 1300,
+  });
+  const lightPhoto = profile({
+    id: 'light-photo',
+    seedType: 'Photoperiod',
+    yieldOutdoorGPlant: 610,
+  });
+
+  const results = rankMatches(
+    [lightPhoto, heavyPhoto],
+    [
+      { type: 'photoperiod', values: ['any'] },
+      { type: 'yield', values: ['any'] },
+    ],
+    autoReference
+  );
+  assert.equal(results[0].strainId, 'heavy-photo');
+  assert.ok(results[0].traitScores.yield! > results[1].traitScores.yield!);
+});

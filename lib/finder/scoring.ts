@@ -14,9 +14,10 @@ import { strainSimilarity } from './similarity';
 import {
   canCompareSpeed,
   durationScore,
-  seedTypeFilter,
   weeksToHarvest,
 } from './duration';
+import { seedTypeFilter } from './seed-type';
+import { levelHeightCm, levelYieldGPlant } from './grow';
 
 export type TraitType =
   | 'flavor'
@@ -231,22 +232,46 @@ function scoreDuration(profile: StrainProfile, context: ScoreContext): number {
   return clamp(speed + (sameTypeAsReference ? REFERENCE_TYPE_LEAN : 0));
 }
 
-function scoreYield(profile: StrainProfile, values: string[]): number {
-  const preference = values[0] ?? 'either';
+/**
+ * High yield, on the levelled g/plant scale.
+ *
+ * Yield is stored in grams per plant for every strain, indoor and outdoor
+ * alike, so the only cross-type issue is that photoperiods' grams are
+ * systematically larger. `levelYieldGPlant` rescales each type toward the
+ * photoperiod norm by the parity factor before the curve is applied, so an
+ * outstanding autoflower can still outrank an ordinary photoperiod while the
+ * biggest plants keep their lead.
+ *
+ * The curve has diminishing returns (the same shape as the flavor/effect
+ * scores): 150 g/plant scores the floor, 1700 g reaches the top, and the square
+ * root keeps the gap between 800 g and 1600 g from flattening everything below
+ * it into the same score. A linear curve calibrated on the top of the catalog
+ * left every autoflower under the display floor and tied most photoperiods at
+ * 1, which would make "High yield" a list of arbitrary photoperiods.
+ */
+const YIELD_CURVE_FLOOR_G = 150;
+const YIELD_CURVE_TOP_G = 1700;
 
-  if (preference === 'outdoor') {
-    return clamp(((profile.yieldOutdoorGPlant ?? 0) - 60) / 1450, 0.15, 1);
-  }
-
-  return clamp(((profile.yieldIndoorGm2 ?? 0) - 200) / 480, 0.15, 1);
+function scoreYield(profile: StrainProfile): number {
+  const grams = levelYieldGPlant(profile.seedType, profile.yieldOutdoorGPlant);
+  if (grams === null) return 0.5;
+  const progress = (grams - YIELD_CURVE_FLOOR_G) / (YIELD_CURVE_TOP_G - YIELD_CURVE_FLOOR_G);
+  if (progress <= 0) return 0.15;
+  return clamp(0.15 + 0.85 * Math.sqrt(progress), 0.15, 1);
 }
 
-function scoreHeight(profile: StrainProfile, values: string[]): number {
-  const cm = profile.heightCm ?? 110;
-  const preference = values[0] ?? 'tent';
-
-  if (preference === 'micro') return clamp((125 - cm) / 68, 0.1, 1);
-  if (preference === 'tent') return clamp(1 - Math.abs(cm - 98) / 55, 0.2, 1);
+/**
+ * Compact height, on the levelled centimetre scale.
+ *
+ * Lower is better. `levelHeightCm` rescales a photoperiod's centimetres toward
+ * the autoflower norm, so a taller type is not punished for its type. The curve
+ * is the mockup's: 150 cm scores the floor, every 90 cm below that is worth a
+ * point, and the floor is 0.15 rather than 0 so a tall plant still degrades
+ * gracefully rather than being indistinguishable from missing data.
+ */
+function scoreHeight(profile: StrainProfile): number {
+  const cm = levelHeightCm(profile.seedType, profile.heightCm);
+  if (cm === null) return 0.5;
   return clamp((150 - cm) / 90, 0.15, 1);
 }
 
@@ -284,9 +309,9 @@ export function scoreCriterion(
     case 'duration':
       return scoreDuration(profile, context);
     case 'yield':
-      return scoreYield(profile, criterion.values);
+      return scoreYield(profile);
     case 'height':
-      return scoreHeight(profile, criterion.values);
+      return scoreHeight(profile);
     case 'autoflower':
       return scoreAutoflower(profile);
     case 'photoperiod':
@@ -352,6 +377,13 @@ function criterionProminence(
  * photoperiods outright rather than out-vote them inside an average. Both type
  * criteria together describe the union ("auto or photo"), which is no
  * restriction at all, so that case keeps every type.
+ *
+ * Yield and height are scored across types through the parity factors in
+ * `grow.ts`: each type's typical is partially levelled toward the other before
+ * the curve applies, so mixed runs are not automatically one type's list. Unlike
+ * speed, they stay in the ranking average even when the run forces the opposite
+ * type from its reference — there is no second clock to protect them from, only
+ * a scale that the parity factor already handles.
  *
  * Criteria are unweighted within the criteria half. Weighting by revealed
  * priority (profile_category_priority) is a later increment and must stay

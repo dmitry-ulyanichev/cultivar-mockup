@@ -17,7 +17,7 @@ import {
  * or slice isolates it; minor notes are folded into "Other" but stay inspectable.
  */
 
-function getFlavorColor(flavor: string): string {
+export function getFlavorColor(flavor: string): string {
   if (flavor === 'other') return OTHER_FLAVOR_COLOR;
   return FLAVOR_COLORS[flavor] ?? OTHER_FLAVOR_COLOR;
 }
@@ -142,7 +142,7 @@ function PieSvg({
       viewBox={`0 0 ${size} ${size}`}
       role="img"
       aria-label={`Flavor profile pie chart for ${strainName}`}
-      className="shrink-0 select-none overflow-visible"
+      className="block h-auto w-full shrink-0 select-none overflow-visible"
     >
       {slices.map((slice) => {
         const isHovered = hovered === slice.flavor;
@@ -249,11 +249,30 @@ export function FlavorPieComparison({
     hovered === 'other' && Boolean(matchedOther?.otherBreakdown || refOther?.otherBreakdown);
 
 
+  // Container query breakpoints. The chart is a size container so the legend
+  // can sit beside the pie only when the column is wide enough for the
+  // centred pie to clear it; narrower columns stack the legend below.
+  const legendOverlayClasses = hasReference
+    ? '@min-[750px]:col-start-1 @min-[750px]:row-start-1 @min-[750px]:flex @min-[750px]:w-[96px] @min-[750px]:flex-col @min-[750px]:gap-1.5 @min-[750px]:justify-self-start @min-[750px]:self-center'
+    : '@min-[364px]:col-start-1 @min-[364px]:row-start-1 @min-[364px]:flex @min-[364px]:w-[96px] @min-[364px]:flex-col @min-[364px]:gap-1.5 @min-[364px]:justify-self-start @min-[364px]:self-center';
+
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-col items-center gap-4 sm:flex-row lg:gap-5">
+    <div
+      // Size container for the legend/pie row below.
+      style={{ containerType: 'inline-size' }}
+      className="flex flex-col gap-3"
+    >
+      <div
+        className={`flex flex-col items-center gap-4 ${
+          hasReference
+            ? '@min-[750px]:grid @min-[750px]:grid-cols-1'
+            : '@min-[364px]:grid @min-[364px]:grid-cols-1 @min-[364px]:items-start'
+        }`}
+      >
         {/* Shared color key. */}
-        <ul className="order-2 grid w-full shrink-0 grid-cols-3 gap-x-2.5 gap-y-1.5 sm:order-1 sm:flex sm:w-[108px] sm:flex-col sm:gap-1.5">
+        <ul
+          className={`order-2 grid w-full shrink-0 grid-cols-3 gap-x-2.5 gap-y-1.5 ${legendOverlayClasses}`}
+        >
           {flavorUnion.map((flavor) => {
             const isHighlighted =
               flavor !== 'other' && highlightedFlavors.includes(flavor);
@@ -308,53 +327,52 @@ export function FlavorPieComparison({
         <div
           className={
             hasReference
-              ? 'order-1 grid flex-1 grid-cols-2 items-center divide-x divide-white/[0.06] sm:order-2'
-              : 'order-1 flex flex-1 items-center justify-center sm:order-2'
+              ? 'order-1 grid w-full grid-cols-1 items-center gap-4 sm:grid-cols-2 sm:divide-x sm:divide-white/[0.06] @min-[750px]:col-start-1 @min-[750px]:row-start-1 @min-[750px]:justify-self-center'
+              : // Match the effects dial's height so the pie's midpoint sits on
+                // the same line as the dial. The fixed-height box is top-aligned
+                // and independent of the legend height: a long flavor list can
+                // grow downward without moving the pie centre.
+                'order-1 flex h-[min(232px,84.05797cqw)] w-full items-center justify-center @min-[364px]:col-start-1 @min-[364px]:row-start-1 @min-[364px]:self-start'
           }
         >
           <div className="flex flex-col items-center">
-            {hasReference && (
-              <div className="mb-1.5 max-w-[200px] text-center">
-                <span className="block text-[11px] font-semibold text-leaf-300">
-                  Match
-                </span>
-                <span className="block truncate text-xs text-mist-300">
-                  {matchedName}
-                </span>
-              </div>
-            )}
-            <PieSvg
-              strainName={matchedName}
-              items={matchedItems}
-              highlighted={highlightedFlavors}
-              hovered={hovered}
-              onHover={setHovered}
-              size={hasReference ? 170 : 196}
-              radius={hasReference ? 54 : 62}
-              labelRadius={hasReference ? 70 : 79}
-            />
-          </div>
-
-          {hasReference && (
-            <div className="flex flex-col items-center pl-3">
-              <div className="mb-1.5 max-w-[200px] text-center">
-                <span className="block text-[11px] font-semibold text-sky-300/90">
-                  Your pick
-                </span>
-                <span className="block truncate text-xs text-mist-400">
-                  {referenceLabel}
-                </span>
-              </div>
+            <div
+              className={
+                hasReference
+                  ? 'w-[170px] max-w-full'
+                  : // Once the legend sits beside the pie, shrink the pie only
+                    // as far as needed (at tiny columns the legend moves below
+                    // instead, so the pie keeps its full size there).
+                    'w-[196px] max-w-full @min-[364px]:w-[min(196px,calc(100cqw-194px))]'
+              }
+            >
               <PieSvg
-                strainName={referenceLabel}
-                items={refItems}
+                strainName={matchedName}
+                items={matchedItems}
                 highlighted={highlightedFlavors}
                 hovered={hovered}
                 onHover={setHovered}
-                size={170}
-                radius={54}
-                labelRadius={70}
+                size={hasReference ? 170 : 196}
+                radius={hasReference ? 54 : 62}
+                labelRadius={hasReference ? 70 : 79}
               />
+            </div>
+          </div>
+
+          {hasReference && (
+            <div className="flex flex-col items-center sm:pl-4">
+              <div className="w-[170px] max-w-full">
+                <PieSvg
+                  strainName={referenceLabel}
+                  items={refItems}
+                  highlighted={highlightedFlavors}
+                  hovered={hovered}
+                  onHover={setHovered}
+                  size={170}
+                  radius={54}
+                  labelRadius={70}
+                />
+              </div>
             </div>
           )}
         </div>
@@ -396,6 +414,50 @@ export function FlavorPieComparison({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Single-strain flavor pie for the tile comparison view. The shared legend
+ * lives above the tiles, so this chart carries only the pie itself and shares
+ * the hovered flavor with its siblings.
+ */
+export function FlavorTilePie({
+  strainName,
+  traits,
+  highlightedFlavors = [],
+  hovered,
+  onHover,
+}: {
+  strainName: string;
+  traits: Record<string, number>;
+  highlightedFlavors?: string[];
+  hovered: string | null;
+  onHover: (flavor: string | null) => void;
+}) {
+  const items = getChartFlavors(traits, highlightedFlavors, 3);
+
+  if (items.length === 0) {
+    return (
+      <p className="py-8 text-center text-xs text-mist-500">
+        No flavor data for this strain.
+      </p>
+    );
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-[188px]">
+      <PieSvg
+        strainName={strainName}
+        items={items}
+        highlighted={highlightedFlavors}
+        hovered={hovered}
+        onHover={onHover}
+        size={188}
+        radius={59}
+        labelRadius={75}
+      />
     </div>
   );
 }

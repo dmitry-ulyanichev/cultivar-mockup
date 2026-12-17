@@ -12,6 +12,13 @@ export interface EaseBreakdown {
   hard: number;
 }
 
+/** Odor chart split: weaker aggregates early-flower "none" and "weak". */
+export interface OdorBreakdown {
+  weaker: number;
+  average: number;
+  stronger: number;
+}
+
 export interface FinderStrainSummary {
   id: string;
   legacyId: string;
@@ -27,6 +34,20 @@ export interface FinderStrainSummary {
    * across types through `weeksToHarvest`, never on this number directly.
    */
   durationWeeks: number | null;
+  /**
+   * Yield in grams per plant, the one yield metric the catalog uses for indoor
+   * and outdoor grows alike. Charts show it directly; ranking levels it across
+   * seed types through `levelYieldGPlant`.
+   */
+  yieldGPlant: number | null;
+  /** Plant height in centimetres, from seed to harvest. */
+  heightCm: number | null;
+  /**
+   * Catalog odor level during early flower: "low", "medium" or "high".
+   * The odor chart reads it; the catalog does not store a detailed
+   * smell-during-flowering breakdown.
+   */
+  odorLevel: string | null;
   /**
    * Canonical trait weights (`flavor:citrus`, `effect:sleepy`) for the charts.
    *

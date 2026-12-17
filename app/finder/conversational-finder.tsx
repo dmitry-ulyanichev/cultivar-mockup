@@ -13,11 +13,12 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   FINDER_OPTIONS,
   TRAIT_ORDER,
-  durationScopeChoices,
+  isSeedTypeTrait,
+  seedTypeScopeChoices,
   questionFor,
   type DurationScope,
 } from '@/lib/finder/options';
-import { durationScopeLabel, seedTypeFilter } from '@/lib/finder/duration';
+import { seedTypeFilter, seedTypeScopeLabel } from '@/lib/finder/seed-type';
 import { balanceLabel } from './charts/balance-spectrum';
 import { BalanceSlider } from './charts/balance-slider';
 import type { Criterion, TraitType } from '@/lib/finder/scoring';
@@ -216,12 +217,13 @@ function CheckIcon({ className = '' }: { className?: string }) {
 }
 
 /**
- * The Fast growing follow-up: which seed types should the matches include?
+ * The seed-type follow-up: which seed types should the matches include?
  *
- * Two or three buttons, each a complete answer. The reference strain's type
- * decides the framing (see `durationQuestion`), and the current restriction is
- * pre-selected so re-opening the question shows the state rather than a blank
- * slate.
+ * Shared by Fast growing, High yield and Compact height, whose numbers differ
+ * by type. Two or three buttons, each a complete answer. The reference strain's
+ * type decides the framing (see `seedTypeQuestion`), and the current
+ * restriction is pre-selected so re-opening the question shows the state rather
+ * than a blank slate.
  */
 function SeedTypeFollowUp({
   reference,
@@ -232,7 +234,7 @@ function SeedTypeFollowUp({
   selected: DurationScope | null;
   onChoose: (scope: DurationScope) => void;
 }) {
-  const choices = durationScopeChoices(reference);
+  const choices = seedTypeScopeChoices(reference);
 
   return (
     <div className="flex flex-wrap gap-2">
@@ -378,6 +380,9 @@ export function ConversationalFinder({
     initialCriteria.length > 0 || Boolean(initialReferenceId)
   );
   const [activeTrait, setActiveTrait] = useState<TraitType | null>(null);
+  // Reopening the reference picker from row 1 keeps it inline at the top of the
+  // answer list instead of sending the question to the bottom of the card.
+  const [editingReference, setEditingReference] = useState(false);
   const [completedQuestion, setCompletedQuestion] = useState<string | null>(
     null
   );
@@ -398,6 +403,7 @@ export function ConversationalFinder({
   // absolutely-positioned children — so a list anchored inside it would be cut
   // off at the card's lower border.
   const searchAnchorRef = useRef<HTMLDivElement>(null);
+  const inlineEditorRef = useRef<HTMLDivElement>(null);
   const [dropdownRect, setDropdownRect] = useState<{
     left: number;
     width: number;
@@ -633,7 +639,7 @@ export function ConversationalFinder({
   }, []);
 
   const loadMore = useCallback(async () => {
-    if (criteria.length === 0 && !referenceId) return;
+    if (criteria.length === 0 && !referenceId) return false;
 
     // Append 10 more below whatever is already shown. The first five are the
     // initial glimpse; from there each click extends the visible runway.
@@ -642,15 +648,19 @@ export function ConversationalFinder({
     params.set('limit', '10');
 
     const response = await fetch(`/api/finder/matches?${params.toString()}`);
-    if (!response.ok) return;
+    if (!response.ok) return false;
     const data = (await response.json()) as FinderMatchesResponse;
     setMatches((current) => [...current, ...data.matches]);
     setTotal(data.total);
+    return data.matches.length > 0;
   }, [criteria, referenceId, matches.length]);
 
   const setCriterion = (type: TraitType, values: string[]) => {
+    const exists = criteria.some((item) => item.type === type);
     const next = values.length
-      ? [...criteria.filter((item) => item.type !== type), { type, values }]
+      ? exists
+        ? criteria.map((item) => (item.type === type ? { type, values } : item))
+        : [...criteria, { type, values }]
       : criteria.filter((item) => item.type !== type);
 
     commit(next, referenceId);
@@ -723,9 +733,10 @@ export function ConversationalFinder({
       return;
     }
 
-    // Fast growing asks which seed types to include — unless that answer is
-    // already on the table. An earlier Autoflower or Photoperiod choice settled
-    // it, so re-asking would be a question with a pre-selected answer.
+    // Fast growing, High yield and Compact height ask which seed types to
+    // include — unless that answer is already on the table. An earlier
+    // Autoflower or Photoperiod choice settled it, so re-asking would be a
+    // question with a pre-selected answer.
     if (spec.followUp === 'seed-type') {
       if (seedTypeFilter(criteria) !== null) {
         setCriterion(type, [spec.values[0].value]);
@@ -768,31 +779,58 @@ export function ConversationalFinder({
   };
 
   /**
-   * Applies the Fast growing follow-up.
+   * Applies a seed-type follow-up (Fast growing, High yield, Compact height).
    *
-   * The answer is two facts at once: "faster is better" and which seed types
+   * The answer is two facts at once: "this trait matters" and which seed types
    * are on the table. The type restriction is committed as the existing
    * Autoflower / Photoperiod criterion, so the summary row explains the
-   * exclusion instead of hiding it inside the speed question.
+   * exclusion instead of hiding it inside the trait's question.
+   *
+   * Other seed-type-sensitive criteria already on the run keep their own value:
+   * answering "Compact height: both types" must not drop a "Fast growing"
+   * criterion that had settled on autoflowers. The type criteria are shared, so
+   * the latest answer wins for all of them — that is the honest reading of a
+   * single global filter — but the traits themselves are never removed.
    */
-  const applyDurationScope = (scope: DurationScope) => {
-    const cleared = criteria.filter(
-      (criterion) =>
-        criterion.type !== 'duration' &&
-        criterion.type !== 'autoflower' &&
-        criterion.type !== 'photoperiod'
-    );
+  const applySeedTypeScope = (trait: TraitType, scope: DurationScope) => {
+    const typeCriterion: Criterion | null =
+      scope === 'autoflower'
+        ? { type: 'autoflower', values: ['any'] }
+        : scope === 'photoperiod'
+          ? { type: 'photoperiod', values: ['any'] }
+          : null;
 
-    const next: Criterion[] = [
-      ...cleared,
-      { type: 'duration', values: ['any'] },
-    ];
+    // Update the edited trait and any existing seed-type row in place so
+    // editing a row never moves it to the end of the list.
+    let placedTrait = false;
+    let placedType = false;
+    const next: Criterion[] = [];
 
-    if (scope === 'autoflower') {
-      next.push({ type: 'autoflower', values: ['any'] });
-    } else if (scope === 'photoperiod') {
-      next.push({ type: 'photoperiod', values: ['any'] });
+    for (const criterion of criteria) {
+      if (criterion.type === trait) {
+        if (!placedTrait) {
+          next.push({ type: trait, values: ['any'] });
+          placedTrait = true;
+        }
+        continue;
+      }
+
+      if (
+        criterion.type === 'autoflower' ||
+        criterion.type === 'photoperiod'
+      ) {
+        if (!placedType) {
+          if (typeCriterion) next.push(typeCriterion);
+          placedType = true;
+        }
+        continue;
+      }
+
+      next.push(criterion);
     }
+
+    if (!placedTrait) next.push({ type: trait, values: ['any'] });
+    if (!placedType && typeCriterion) next.push(typeCriterion);
 
     commit(next, referenceId);
     setActiveTrait(null);
@@ -805,18 +843,16 @@ export function ConversationalFinder({
    * (a photoperiod filter while the reference is an autoflower, say): pressing
    * a button the user never pressed would be a lie.
    */
-  const currentDurationScope: DurationScope | null = (() => {
-    const hasAuto = criteria.some((criterion) => criterion.type === 'autoflower');
-    const hasPhoto = criteria.some(
-      (criterion) => criterion.type === 'photoperiod'
-    );
-
-    if (hasAuto === hasPhoto) return 'both';
-    return hasAuto ? 'autoflower' : 'photoperiod';
+  const currentDurationScope: DurationScope = (() => {
+    const filter = seedTypeFilter(criteria);
+    if (filter === 'Autoflower') return 'autoflower';
+    if (filter === 'Photoperiod') return 'photoperiod';
+    return 'both';
   })();
 
   const chooseReference = (choice: ReferenceChoice) => {
     setReferenceSkipped(false);
+    setEditingReference(false);
     setQuery('');
     setDropdownOpen(false);
     // Naming a strain makes the run about it; criteria already chosen stay and
@@ -831,6 +867,9 @@ export function ConversationalFinder({
       seedType: choice.seedType,
       sativaRatio: null,
       durationWeeks: null,
+      yieldGPlant: null,
+      heightCm: null,
+      odorLevel: null,
     });
   };
 
@@ -844,6 +883,7 @@ export function ConversationalFinder({
    */
   const skipReference = () => {
     setReferenceSkipped(true);
+    setEditingReference(false);
     setReference(null);
     setQuery('');
     setDropdownOpen(false);
@@ -852,13 +892,27 @@ export function ConversationalFinder({
 
   const clearReference = () => {
     setReferenceSkipped(false);
+    setEditingReference(false);
     setReference(null);
     commit(criteria, null);
-    window.setTimeout(() => searchInputRef.current?.focus(), 40);
+  };
+
+  const openReferenceEditor = () => {
+    setActiveTrait(null);
+    setEditingReference(true);
+    setQuery('');
+    setDropdownOpen(false);
+  };
+
+  const cancelReferenceEditor = () => {
+    setEditingReference(false);
+    setQuery('');
+    setDropdownOpen(false);
   };
 
   const reset = () => {
     setActiveTrait(null);
+    setEditingReference(false);
     setReferenceSkipped(false);
     setReference(null);
     setQuery('');
@@ -872,27 +926,29 @@ export function ConversationalFinder({
   };
 
   const step1Done = Boolean(referenceId) || referenceSkipped;
-  const hasAnyInput = step1Done || criteria.length > 0;
+  const hasAnyInput = step1Done || criteria.length > 0 || editingReference;
   const hasLiveMatches = matches.length > 0;
   // The docked layout is a function of engagement, not of whether results
   // happen to exist right now.
   const isDocked = engaged || hasLiveMatches;
 
-  // Fast growing's follow-up is about seed types, so its answer — the
-  // Autoflower / Photoperiod pills — must not be offered as a separate question
-  // while that follow-up is open.
-  const durationFollowUpOpen = activeTrait === 'duration';
+  // A seed-type follow-up is about the type filter, so the Autoflower /
+  // Photoperiod pills must not be offered as a separate question while one is
+  // open.
+  const seedTypeFollowUpOpen = activeTrait !== null && isSeedTypeTrait(activeTrait);
 
   const remaining = TRAIT_ORDER.filter((type) => {
     if (criteria.some((criterion) => criterion.type === type)) return false;
-    if (durationFollowUpOpen && (type === 'autoflower' || type === 'photoperiod')) {
+    if (seedTypeFollowUpOpen && (type === 'autoflower' || type === 'photoperiod')) {
       return false;
     }
     return true;
   });
 
   const question = useMemo(() => {
-    if (!step1Done) return 'Can you provide the name of a strain you tried and liked?';
+    if (editingReference || !step1Done) {
+      return 'Can you provide the name of a strain you tried and liked?';
+    }
     if (activeTrait) return questionFor(activeTrait, reference);
     if (criteria.length === 0) {
       return reference
@@ -905,7 +961,14 @@ export function ConversationalFinder({
     return reference
       ? `What else did you like about ${reference.name} (${reference.breederCode})?`
       : 'What else is important to you in a strain?';
-  }, [step1Done, activeTrait, criteria.length, reference, remaining.length]);
+  }, [
+    editingReference,
+    step1Done,
+    activeTrait,
+    criteria.length,
+    reference,
+    remaining.length,
+  ]);
 
   const questionRevealed = Boolean(prefersReducedMotion) || completedQuestion === question;
 
@@ -965,6 +1028,270 @@ export function ConversationalFinder({
     criteria.find((criterion) => criterion.type === 'balance')?.values[0] ?? '50'
   );
 
+  const referenceSearchField = (
+    <motion.div
+      ref={searchAnchorRef}
+      initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.18, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+      className="relative min-w-0 flex-1"
+    >
+      <SearchIcon className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-mist-500" />
+      <input
+        ref={searchInputRef}
+        type="text"
+        value={query}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setDropdownOpen(true);
+        }}
+        onFocus={() => setDropdownOpen(true)}
+        onBlur={() => window.setTimeout(() => setDropdownOpen(false), 160)}
+        onKeyDown={onSearchKeyDown}
+        placeholder="Type a strain (e.g. Gorilla Cookies)..."
+        aria-label="Search for a strain you tried and liked"
+        role="combobox"
+        aria-expanded={dropdownOpen}
+        aria-controls="strain-suggestions"
+        aria-autocomplete="list"
+        aria-activedescendant={
+          dropdownOpen && suggestions[highlighted]
+            ? `strain-suggestion-${suggestions[highlighted].id}`
+            : undefined
+        }
+        autoComplete="off"
+        className="h-11 w-full rounded-lg border border-white/15 bg-ink-950 pl-10 pr-4 text-sm text-mist-50 transition-colors placeholder:text-mist-600 focus:border-leaf-400/80 focus:outline-none focus:ring-1 focus:ring-leaf-400/50"
+      />
+
+      {dropdownOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={suggestionListRef}
+            id="strain-suggestions"
+            role="listbox"
+            style={dropdownStyle}
+            className="z-50 overflow-y-auto overscroll-contain rounded-xl border border-white/[0.12] bg-ink-850 shadow-2xl"
+          >
+            {suggestions.length === 0 ? (
+              <div className="px-4 py-3 text-xs leading-relaxed text-mist-500">
+                No strains match “{query}”. Try another name or{' '}
+                <button
+                  type="button"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={skipReference}
+                  className="font-medium text-leaf-300 underline underline-offset-2 transition-colors hover:text-leaf-300/80"
+                >
+                  skip
+                </button>
+                .
+              </div>
+            ) : (
+              <ul>
+                {suggestions.map((candidate, index) => (
+                  <li
+                    key={candidate.id}
+                    id={`strain-suggestion-${candidate.id}`}
+                    role="option"
+                    aria-selected={index === highlighted}
+                  >
+                    <button
+                      type="button"
+                      onMouseDown={(event) => {
+                        // Keep focus in the input so the click lands
+                        // before the blur timeout closes the list.
+                        event.preventDefault();
+                        chooseReference({
+                          id: candidate.id,
+                          legacyId: candidate.legacyId,
+                          name: candidate.name,
+                          breeder: candidate.breeder,
+                          breederCode: candidate.breederCode,
+                          seedType: candidate.seedType,
+                        });
+                      }}
+                      onMouseEnter={() => setHighlighted(index)}
+                      className={`flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors ${
+                        index === highlighted
+                          ? 'bg-leaf-400/12 text-mist-50'
+                          : 'text-mist-300 hover:bg-white/[0.04]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <span className="block truncate text-sm font-medium">
+                          {candidate.name}
+                        </span>
+                        <span className="block truncate text-xs text-mist-500">
+                          {candidate.breeder} · {candidate.seedType}
+                        </span>
+                      </div>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>,
+          document.body
+        )}
+    </motion.div>
+  );
+
+  // The initial question keeps its explanatory skip row; reopening the picker
+  // from row 1 shows just the field and a way back out.
+  const referenceControls = (
+    <div className="flex flex-col gap-3">
+      {referenceSearchField}
+
+      <motion.div
+        initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.18, delay: 0.22, ease: [0.16, 1, 0.3, 1] }}
+        className="flex items-center justify-between gap-3"
+      >
+        <span className="text-xs text-mist-600">
+          Or skip to choose by traits directly
+        </span>
+        <button
+          type="button"
+          onClick={skipReference}
+          className="shrink-0 whitespace-nowrap rounded-lg border border-white/10 bg-ink-800 px-4 py-2 text-xs font-medium text-mist-300 transition-colors hover:bg-ink-700"
+        >
+          Skip
+        </button>
+      </motion.div>
+    </div>
+  );
+
+  const inlineReferenceControls = (
+    <div className="flex items-start gap-2">
+      {referenceSearchField}
+      <button
+        type="button"
+        onClick={cancelReferenceEditor}
+        className="h-11 shrink-0 whitespace-nowrap rounded-lg border border-white/10 bg-ink-800 px-4 text-xs font-medium text-mist-300 transition-colors hover:bg-ink-700"
+      >
+        Cancel
+      </button>
+    </div>
+  );
+
+  // Shared by a newly opened trait question at the bottom of the card and an
+  // existing row rebuilt inline beneath that row.
+  const traitControls = activeSpec ? (
+    <div className="flex flex-col gap-3">
+      {activeSpec.followUp === 'seed-type' ? (
+        <SeedTypeFollowUp
+          reference={reference}
+          selected={currentDurationScope}
+          onChoose={(scope) => applySeedTypeScope(activeTrait!, scope)}
+        />
+      ) : activeSpec.range ? (
+        <BalanceSlider
+          value={balanceValue}
+          min={activeSpec.range.min}
+          max={activeSpec.range.max}
+          step={activeSpec.range.step}
+          onChange={(next) => setCriterion('balance', [String(next)])}
+          onDone={() => setActiveTrait(null)}
+        />
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {activeSpec.values.map((option, index) => {
+            const on = activeValues.includes(option.value);
+            return (
+              <motion.button
+                key={option.value}
+                type="button"
+                aria-pressed={on}
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 6, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{
+                  duration: 0.16,
+                  // Long lists (19 flavors, 10 effects) would take over a
+                  // second if every pill waited its turn.
+                  delay: prefersReducedMotion
+                    ? 0
+                    : index * (activeSpec.values.length > 12 ? 0.02 : 0.036),
+                  ease: [0.16, 1, 0.3, 1],
+                }}
+                onClick={(event) =>
+                  toggleValue(
+                    activeTrait!,
+                    option.value,
+                    option.label,
+                    option.color,
+                    activeSpec.multi,
+                    event
+                  )
+                }
+                className={`inline-flex min-h-9 items-center gap-2 whitespace-nowrap rounded-full border px-3.5 py-2 text-xs font-medium transition-colors ${
+                  on
+                    ? 'border-leaf-400 bg-leaf-400/18 text-leaf-300'
+                    : 'border-white/10 bg-ink-800 text-mist-300 hover:border-white/25 hover:text-mist-50'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-2.5 w-2.5 shrink-0 rounded-full"
+                  style={
+                    option.color
+                      ? { backgroundColor: option.color }
+                      : undefined
+                  }
+                />
+                <span>{option.label}</span>
+                {on && <CheckIcon className="h-3.5 w-3.5 shrink-0" />}
+              </motion.button>
+            );
+          })}
+        </div>
+      )}
+
+      {activeSpec.multi && (
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <span className="text-xs text-mist-500">
+            Select up to 3{' '}
+            {activeTrait === 'effects' ? 'effects' : 'flavor notes'}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              if (activeValues.length === 0 && activeTrait) {
+                setCriterion(activeTrait, []);
+              }
+              setActiveTrait(null);
+            }}
+            className="shrink-0 whitespace-nowrap rounded-lg bg-leaf-400 px-4 py-2 text-xs font-semibold text-ink-950 transition-colors hover:bg-leaf-300"
+          >
+            {activeValues.length > 0
+              ? 'Continue'
+              : activeTrait === 'effects'
+                ? 'Any effect works'
+                : 'Any flavor works'}
+          </button>
+        </div>
+      )}
+    </div>
+  ) : null;
+
+  const inlineTraitEditing =
+    activeTrait !== null &&
+    criteria.some((criterion) => criterion.type === activeTrait);
+  const inlineEditing = editingReference || inlineTraitEditing;
+
+  // Bring the inline editor into view when it opens, so a row near the bottom
+  // of a long list is still editable.
+  useEffect(() => {
+    if (!inlineEditing) return;
+    const timer = window.setTimeout(() => {
+      inlineEditorRef.current?.scrollIntoView({
+        block: 'nearest',
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      });
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [inlineEditing, activeTrait, editingReference, prefersReducedMotion]);
+
   return (
     <div className="flex flex-col items-start lg:flex-row">
       {/* Balances the right column while idle so the finder sits centered, then
@@ -1020,68 +1347,76 @@ export function ConversationalFinder({
           {hasAnyInput && (
             <ul className="flex flex-col gap-2 border-b border-white/[0.06] pb-3.5">
               {step1Done && (
-                <li className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-ink-800/70 px-3 py-2.5">
-                  <div className="flex min-w-0 items-start gap-2">
-                    <span className="w-4 shrink-0 pt-0.5 font-mono text-xs tabular-nums text-mist-600">
-                      1.
-                    </span>
-                    <div className="min-w-0">
-                      <span className="block text-sm font-semibold leading-snug text-mist-50">
-                        The strain you enjoyed
+                <li className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-ink-800/70 px-3 py-2.5">
+                    <div className="flex min-w-0 items-start gap-2">
+                      <span className="w-4 shrink-0 pt-0.5 font-mono text-xs tabular-nums text-mist-600">
+                        1.
                       </span>
-                      <div className="mt-0.5 text-xs leading-snug">
-                        {reference ? (
-                          <a
-                            href={`/strain/${reference.legacyId}`}
-                            className="font-medium text-leaf-300 underline decoration-leaf-300/45 underline-offset-2 transition-colors hover:text-leaf-300/80"
-                          >
-                            {reference.name}
-                            <span className="ml-1 font-mono text-[11px] no-underline text-mist-500">
-                              ({reference.breederCode})
-                            </span>
-                          </a>
-                        ) : (
-                          <span className="text-mist-500">Not selected</span>
-                        )}
+                      <div className="min-w-0">
+                        <span className="block text-sm font-semibold leading-snug text-mist-50">
+                          The strain you enjoyed
+                        </span>
+                        <div className="mt-0.5 text-xs leading-snug">
+                          {reference ? (
+                            <a
+                              href={`/strain/${reference.legacyId}`}
+                              className="font-medium text-leaf-300 underline decoration-leaf-300/45 underline-offset-2 transition-colors hover:text-leaf-300/80"
+                            >
+                              {reference.name}
+                              <span className="ml-1 font-mono text-[11px] no-underline text-mist-500">
+                                ({reference.breederCode})
+                              </span>
+                            </a>
+                          ) : (
+                            <span className="text-mist-500">Not selected</span>
+                          )}
+                        </div>
                       </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={openReferenceEditor}
+                        className="whitespace-nowrap rounded px-1.5 py-1 text-xs text-mist-500 transition-colors hover:text-mist-50"
+                      >
+                        {reference ? 'Change' : 'Select'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTrait(null);
+                          // Removing a chosen strain leaves the row in place as
+                          // "Not selected" — the same state as skipping from the
+                          // start — rather than collapsing the whole step and
+                          // yanking the layout back to its first-question shape.
+                          // Only when there is no strain to remove does × mean
+                          // "go back and ask me again".
+                          if (reference) {
+                            skipReference();
+                          } else {
+                            clearReference();
+                          }
+                        }}
+                        aria-label={
+                          reference ? 'Remove reference strain' : 'Reset strain step'
+                        }
+                        className="rounded p-1 text-mist-500 transition-colors hover:text-red-400"
+                      >
+                        <CloseIcon className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTrait(null);
-                        clearReference();
-                      }}
-                      className="whitespace-nowrap rounded px-1.5 py-1 text-xs text-mist-500 transition-colors hover:text-mist-50"
+                  {editingReference && (
+                    <div
+                      ref={inlineEditorRef}
+                      className="ml-6 border-l border-white/[0.08] pl-3"
                     >
-                      {reference ? 'Change' : 'Select'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTrait(null);
-                        // Removing a chosen strain leaves the row in place as
-                        // "Not selected" — the same state as skipping from the
-                        // start — rather than collapsing the whole step and
-                        // yanking the layout back to its first-question shape.
-                        // Only when there is no strain to remove does × mean
-                        // "go back and ask me again".
-                        if (reference) {
-                          skipReference();
-                        } else {
-                          clearReference();
-                        }
-                      }}
-                      aria-label={
-                        reference ? 'Remove reference strain' : 'Reset strain step'
-                      }
-                      className="rounded p-1 text-mist-500 transition-colors hover:text-red-400"
-                    >
-                      <CloseIcon className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                      {inlineReferenceControls}
+                    </div>
+                  )}
                 </li>
               )}
 
@@ -1090,9 +1425,10 @@ export function ConversationalFinder({
                   const spec = FINDER_OPTIONS[criterion.type];
                   // Range traits always show their value line (a percentage, not
                   // a list of option labels); discrete single-option traits
-                  // ("Autoflower") have nothing extra to report. Fast growing is
-                  // the exception: its single value hides the seed-type answer it
-                  // committed alongside, so that answer belongs on the row.
+                  // ("Autoflower") have nothing extra to report. The seed-type
+                  // traits are the exception: their single value hides the
+                  // seed-type answer they committed alongside, so that answer
+                  // belongs on the row.
                   const hasSubOptions =
                     spec.values.length > 1 ||
                     Boolean(spec.range) ||
@@ -1108,7 +1444,7 @@ export function ConversationalFinder({
                       )
                   );
                   const labels = spec.followUp
-                    ? [durationScopeLabel(criteria)]
+                    ? [seedTypeScopeLabel(criteria)]
                     : spec.range
                       ? visibleValues.map((value) => balanceLabel(Number(value)))
                       : visibleValues.map(
@@ -1178,7 +1514,10 @@ export function ConversationalFinder({
                           {hasSubOptions && activeTrait !== criterion.type && (
                             <button
                               type="button"
-                              onClick={() => setActiveTrait(criterion.type)}
+                              onClick={() => {
+                                setEditingReference(false);
+                                setActiveTrait(criterion.type);
+                              }}
                               className="whitespace-nowrap rounded px-1.5 py-1 text-xs text-mist-500 transition-colors hover:text-mist-50"
                             >
                               {criterion.values.length > 0 ? 'Edit' : 'Select'}
@@ -1197,6 +1536,15 @@ export function ConversationalFinder({
                           </button>
                         </div>
                       </div>
+
+                      {inlineTraitEditing && activeTrait === criterion.type && (
+                        <div
+                          ref={inlineEditorRef}
+                          className="ml-6 mt-2 border-l border-white/[0.08] pl-3"
+                        >
+                          {traitControls}
+                        </div>
+                      )}
                     </motion.li>
                   );
                 })}
@@ -1204,269 +1552,52 @@ export function ConversationalFinder({
             </ul>
           )}
 
-          {/* The typed question, and the controls that answer it. */}
-          <div className="flex flex-col gap-3.5">
-            <TypedPrompt
-              key={question}
-              text={question}
-              onComplete={setCompletedQuestion}
-            />
+          {/* The typed question, and the controls that answer it. While an
+              existing row is being edited, that prompt and its controls render
+              inline under the row instead. */}
+          {!inlineEditing && (
+            <div className="flex flex-col gap-3.5">
+              <TypedPrompt
+                key={question}
+                text={question}
+                onComplete={setCompletedQuestion}
+              />
 
-            {/* STEP 1: name a strain, or skip to traits. */}
-            {!step1Done && questionRevealed && (
-              <div className="flex flex-col gap-3">
-                <motion.div
-                  ref={searchAnchorRef}
-                  initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.18, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
-                  className="relative"
-                >
-                  <SearchIcon className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-mist-500" />
-                  <input
-                    ref={searchInputRef}
-                    type="text"
-                    value={query}
-                    onChange={(event) => {
-                      setQuery(event.target.value);
-                      setDropdownOpen(true);
-                    }}
-                    onFocus={() => setDropdownOpen(true)}
-                    onBlur={() => window.setTimeout(() => setDropdownOpen(false), 160)}
-                    onKeyDown={onSearchKeyDown}
-                    placeholder="Type a strain (e.g. Gorilla Cookies)..."
-                    aria-label="Search for a strain you tried and liked"
-                    role="combobox"
-                    aria-expanded={dropdownOpen}
-                    aria-controls="strain-suggestions"
-                    aria-autocomplete="list"
-                    aria-activedescendant={
-                      dropdownOpen && suggestions[highlighted]
-                        ? `strain-suggestion-${suggestions[highlighted].id}`
-                        : undefined
-                    }
-                    autoComplete="off"
-                    className="h-11 w-full rounded-lg border border-white/15 bg-ink-950 pl-10 pr-4 text-sm text-mist-50 transition-colors placeholder:text-mist-600 focus:border-leaf-400/80 focus:outline-none focus:ring-1 focus:ring-leaf-400/50"
-                  />
+              {/* STEP 1: name a strain, or skip to traits. */}
+              {!step1Done && questionRevealed && referenceControls}
 
-                  {dropdownOpen &&
-                    typeof document !== 'undefined' &&
-                    createPortal(
-                      <div
-                        ref={suggestionListRef}
-                        id="strain-suggestions"
-                        role="listbox"
-                        style={dropdownStyle}
-                        className="z-50 overflow-y-auto overscroll-contain rounded-xl border border-white/[0.12] bg-ink-850 shadow-2xl"
-                      >
-                      {suggestions.length === 0 ? (
-                        <div className="px-4 py-3 text-xs leading-relaxed text-mist-500">
-                          No strains match “{query}”. Try another name or{' '}
-                          <button
-                            type="button"
-                            onMouseDown={(event) => event.preventDefault()}
-                            onClick={skipReference}
-                            className="font-medium text-leaf-300 underline underline-offset-2 transition-colors hover:text-leaf-300/80"
-                          >
-                            skip
-                          </button>
-                          .
-                        </div>
-                      ) : (
-                        <ul>
-                          {suggestions.map((candidate, index) => (
-                            <li
-                              key={candidate.id}
-                              id={`strain-suggestion-${candidate.id}`}
-                              role="option"
-                              aria-selected={index === highlighted}
-                            >
-                              <button
-                                type="button"
-                                onMouseDown={(event) => {
-                                  // Keep focus in the input so the click lands
-                                  // before the blur timeout closes the list.
-                                  event.preventDefault();
-                                  chooseReference({
-                                    id: candidate.id,
-                                    legacyId: candidate.legacyId,
-                                    name: candidate.name,
-                                    breeder: candidate.breeder,
-                                    breederCode: candidate.breederCode,
-                                    seedType: candidate.seedType,
-                                  });
-                                }}
-                                onMouseEnter={() => setHighlighted(index)}
-                                className={`flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors ${
-                                  index === highlighted
-                                    ? 'bg-leaf-400/12 text-mist-50'
-                                    : 'text-mist-300 hover:bg-white/[0.04]'
-                                }`}
-                              >
-                                <div className="min-w-0">
-                                  <span className="block truncate text-sm font-medium">
-                                    {candidate.name}
-                                  </span>
-                                  <span className="block truncate text-xs text-mist-500">
-                                    {candidate.breeder} · {candidate.seedType}
-                                  </span>
-                                </div>
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>,
-                    document.body
-                  )}
-                </motion.div>
+              {/* STEP 2B: values for the trait being answered. */}
+              {step1Done && activeSpec && questionRevealed && traitControls}
 
-                <motion.div
-                  initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.18, delay: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                  className="flex items-center justify-between gap-3"
-                >
-                  <span className="text-xs text-mist-600">
-                    Or skip to choose by traits directly
-                  </span>
-                  <button
-                    type="button"
-                    onClick={skipReference}
-                    className="shrink-0 whitespace-nowrap rounded-lg border border-white/10 bg-ink-800 px-4 py-2 text-xs font-medium text-mist-300 transition-colors hover:bg-ink-700"
-                  >
-                    Skip
-                  </button>
-                </motion.div>
-              </div>
-            )}
-
-            {/* STEP 2B: values for the trait being answered. */}
-            {step1Done && activeSpec && questionRevealed && (
-              <div className="flex flex-col gap-3">
-                {activeSpec.followUp === 'seed-type' ? (
-                  <SeedTypeFollowUp
-                    reference={reference}
-                    selected={currentDurationScope}
-                    onChoose={applyDurationScope}
-                  />
-                ) : activeSpec.range ? (
-                  <BalanceSlider
-                    value={balanceValue}
-                    min={activeSpec.range.min}
-                    max={activeSpec.range.max}
-                    step={activeSpec.range.step}
-                    onChange={(next) => setCriterion('balance', [String(next)])}
-                    onDone={() => setActiveTrait(null)}
-                  />
-                ) : (
-                <div className="flex flex-wrap gap-2">
-                  {activeSpec.values.map((option, index) => {
-                    const on = activeValues.includes(option.value);
-                    return (
+              {/* STEP 3: traits still available. */}
+              {step1Done &&
+                !activeSpec &&
+                remaining.length > 0 &&
+                questionRevealed && (
+                  <div className="flex flex-wrap gap-2">
+                    {remaining.map((type, index) => (
                       <motion.button
-                        key={option.value}
+                        key={type}
                         type="button"
-                        aria-pressed={on}
+                        layout={prefersReducedMotion ? false : 'position'}
                         initial={prefersReducedMotion ? false : { opacity: 0, y: 6, scale: 0.96 }}
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         transition={{
                           duration: 0.16,
-                          // Long lists (19 flavors, 10 effects) would take over a
-                          // second if every pill waited its turn.
-                          delay: prefersReducedMotion
-                            ? 0
-                            : index * (activeSpec.values.length > 12 ? 0.02 : 0.036),
+                          delay: prefersReducedMotion ? 0 : index * 0.04,
                           ease: [0.16, 1, 0.3, 1],
+                          layout: { duration: 0.16, ease: [0.16, 1, 0.3, 1] },
                         }}
-                        onClick={(event) =>
-                          toggleValue(
-                            activeTrait!,
-                            option.value,
-                            option.label,
-                            option.color,
-                            activeSpec.multi,
-                            event
-                          )
-                        }
-                        className={`inline-flex min-h-9 items-center gap-2 whitespace-nowrap rounded-full border px-3.5 py-2 text-xs font-medium transition-colors ${
-                          on
-                            ? 'border-leaf-400 bg-leaf-400/18 text-leaf-300'
-                            : 'border-white/10 bg-ink-800 text-mist-300 hover:border-white/25 hover:text-mist-50'
-                        }`}
+                        onClick={() => chooseTrait(type)}
+                        className="min-h-[38px] whitespace-nowrap rounded-full border border-white/10 bg-ink-800 px-3.5 py-2 text-xs font-medium text-mist-300 transition-colors hover:border-white/25 hover:bg-ink-700 hover:text-mist-50"
                       >
-                        <span
-                          aria-hidden="true"
-                          className="h-2.5 w-2.5 shrink-0 rounded-full"
-                          style={
-                            option.color
-                              ? { backgroundColor: option.color }
-                              : undefined
-                          }
-                        />
-                        <span>{option.label}</span>
-                        {on && <CheckIcon className="h-3.5 w-3.5 shrink-0" />}
+                        {FINDER_OPTIONS[type].label}
                       </motion.button>
-                    );
-                  })}
-                </div>
-                )}
-
-                {activeSpec.multi && (
-                  <div className="flex items-center justify-between gap-2 pt-1">
-                    <span className="text-xs text-mist-500">
-                      Select up to 3{' '}
-                      {activeTrait === 'effects' ? 'effects' : 'flavor notes'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (activeValues.length === 0 && activeTrait) {
-                          setCriterion(activeTrait, []);
-                        }
-                        setActiveTrait(null);
-                      }}
-                      className="shrink-0 whitespace-nowrap rounded-lg bg-leaf-400 px-4 py-2 text-xs font-semibold text-ink-950 transition-colors hover:bg-leaf-300"
-                    >
-                      {activeValues.length > 0
-                        ? 'Continue'
-                        : activeTrait === 'effects'
-                          ? 'Any effect works'
-                          : 'Any flavor works'}
-                    </button>
+                    ))}
                   </div>
                 )}
-              </div>
-            )}
-
-            {/* STEP 3: traits still available. */}
-            {step1Done &&
-              !activeSpec &&
-              remaining.length > 0 &&
-              questionRevealed && (
-                <div className="flex flex-wrap gap-2">
-                  {remaining.map((type, index) => (
-                    <motion.button
-                      key={type}
-                      type="button"
-                      layout={prefersReducedMotion ? false : 'position'}
-                      initial={prefersReducedMotion ? false : { opacity: 0, y: 6, scale: 0.96 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      transition={{
-                        duration: 0.16,
-                        delay: prefersReducedMotion ? 0 : index * 0.04,
-                        ease: [0.16, 1, 0.3, 1],
-                        layout: { duration: 0.16, ease: [0.16, 1, 0.3, 1] },
-                      }}
-                      onClick={() => chooseTrait(type)}
-                      className="min-h-[38px] whitespace-nowrap rounded-full border border-white/10 bg-ink-800 px-3.5 py-2 text-xs font-medium text-mist-300 transition-colors hover:border-white/25 hover:bg-ink-700 hover:text-mist-50"
-                    >
-                      {FINDER_OPTIONS[type].label}
-                    </motion.button>
-                  ))}
-                </div>
-              )}
-          </div>
+            </div>
+          )}
         </div>
 
         {/* Airborne pills gliding into their numbered summary slots. */}

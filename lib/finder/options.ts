@@ -34,9 +34,12 @@ export interface FinderSpec {
    */
   range?: { min: number; max: number; step: number };
   /**
-   * The pill asks a follow-up even though it has a single value. Fast growing
-   * needs to know which seed types to include, and the answer also decides
-   * whether a seed-type criterion is committed alongside it.
+   * The pill asks a follow-up even though it has a single value.
+   *
+   * `seed-type` is the shared question for the traits whose numbers mean
+   * different things per seed type: fast growing, high yield and compact
+   * height. The answer decides which types the matches include, and a seed-type
+   * criterion is committed alongside it so the exclusion is visible.
    */
   followUp?: 'seed-type';
   /** Superseded URL values, accepted and mapped to a current one. */
@@ -137,23 +140,29 @@ export const FINDER_OPTIONS: Record<TraitType, FinderSpec> = {
   },
   yield: {
     label: 'High yield',
-    question: 'Where will you grow?',
+    question:
+      'Photoperiod plants generally yield more than autoflowers. What should the matches show?',
+    // Yield is measured in g/plant for every strain, indoor or outdoor, so
+    // there is no "where will you grow?" follow-up: the seed type is the only
+    // thing that changes what the numbers mean.
     multi: false,
-    values: [
-      { value: 'indoor', label: 'Indoor (g/m²)' },
-      { value: 'outdoor', label: 'Outdoor (g/plant)' },
-      { value: 'either', label: 'Either' },
-    ],
+    values: [{ value: 'any', label: 'High yield' }],
+    followUp: 'seed-type',
+    // The old indoor/outdoor/either values asked where the plant grows rather
+    // than which types to include. Links made before the change still carry the
+    // criterion; they now mean "show both types".
+    aliases: { indoor: 'any', outdoor: 'any', either: 'any' },
   },
   height: {
     label: 'Compact height',
-    question: 'How much vertical space do you have?',
+    question:
+      'Autoflowers generally stay more compact than photoperiod plants. What should the matches show?',
     multi: false,
-    values: [
-      { value: 'micro', label: 'Stealth / micro (under 80 cm)' },
-      { value: 'tent', label: 'Standard tent (80–120 cm)' },
-      { value: 'open', label: 'Open / outdoor' },
-    ],
+    values: [{ value: 'any', label: 'Compact height' }],
+    followUp: 'seed-type',
+    // The old micro/tent/open values described a grow space. Links made before
+    // the change still carry the criterion; they now mean "show both types".
+    aliases: { micro: 'any', tent: 'any', open: 'any' },
   },
   autoflower: {
     label: 'Autoflower',
@@ -182,7 +191,7 @@ const VALID_TRAITS = new Set<string>(Object.keys(FINDER_OPTIONS));
 /** Traits in the order the finder offers them as pills. */
 export const TRAIT_ORDER = Object.keys(FINDER_OPTIONS) as TraitType[];
 
-/** Which seed types a "Fast growing" run includes. */
+/** Which seed types a Fast growing / High yield / Compact height run includes. */
 export type DurationScope = 'autoflower' | 'photoperiod' | 'both';
 
 export interface DurationScopeChoice {
@@ -196,33 +205,80 @@ export interface ReferenceSeedInfo {
 }
 
 /**
- * The Fast growing follow-up question.
+ * The traits whose numbers are not comparable across seed types.
  *
- * The reference strain's own type sets the framing: naming an autoflower makes
- * "include photoperiods?" the real question, because the faster type is already
- * on the table. With no reference, both directions are open.
+ * Each stores one value ("this trait matters") and asks the same seed-type
+ * follow-up, because the quantity it ranks differs by type: speed, yield and
+ * height all have a typical that is not shared.
  */
-export function durationQuestion(
-  reference?: ReferenceSeedInfo | null
-): string {
-  if (reference?.seedType === 'Autoflower') {
-    return `${reference.name} is an autoflower, and those are generally faster than photoperiod plants. Include photoperiods in the results?`;
-  }
-  if (reference?.seedType === 'Photoperiod') {
-    return `${reference.name} is a photoperiod plant, and those are generally slower than autoflowers. Include autoflowers in the results?`;
-  }
-  return 'Autoflowers are generally faster than photoperiod plants. What should the matches show?';
+export const SEED_TYPE_TRAITS = ['duration', 'yield', 'height'] as const;
+export type SeedTypeTrait = (typeof SEED_TYPE_TRAITS)[number];
+
+export function isSeedTypeTrait(type: string): type is SeedTypeTrait {
+  return (SEED_TYPE_TRAITS as readonly string[]).includes(type);
 }
 
 /**
- * The choices offered by the Fast growing follow-up.
+ * How each trait's quantity differs by seed type, in the user's terms.
+ *
+ * `lead` is the standalone sentence (no reference); `auto` and `photo` complete
+ * "…those generally ___" when a reference names the other type.
+ */
+const SEED_TYPE_DIFFERENCE: Record<
+  SeedTypeTrait,
+  { lead: string; auto: string; photo: string }
+> = {
+  duration: {
+    lead: 'Autoflowers are generally faster than photoperiod plants.',
+    auto: 'are faster than photoperiod plants',
+    photo: 'are slower than autoflowers',
+  },
+  yield: {
+    lead: 'Photoperiod plants generally yield more than autoflowers.',
+    auto: 'yield less than photoperiod plants',
+    photo: 'yield more than autoflowers',
+  },
+  height: {
+    lead: 'Autoflowers generally stay more compact than photoperiod plants.',
+    auto: 'stay more compact than photoperiod plants',
+    photo: 'grow taller than autoflowers',
+  },
+};
+
+/**
+ * The Fast growing / High yield / Compact height follow-up question.
+ *
+ * All three traits differ systematically by seed type, so each one opens the
+ * same question: which types should the matches include? The trait only changes
+ * the stated difference, and the reference strain's own type sets the framing:
+ * naming an autoflower makes "include photoperiods?" the real question, because
+ * the trait's typical type is already on the table. With no reference, both
+ * directions are open.
+ */
+export function seedTypeQuestion(
+  type: SeedTypeTrait,
+  reference?: ReferenceSeedInfo | null
+): string {
+  const difference = SEED_TYPE_DIFFERENCE[type];
+
+  if (reference?.seedType === 'Autoflower') {
+    return `${reference.name} is an autoflower, and those generally ${difference.auto}. Include photoperiods in the results?`;
+  }
+  if (reference?.seedType === 'Photoperiod') {
+    return `${reference.name} is a photoperiod plant, and those generally ${difference.photo}. Include autoflowers in the results?`;
+  }
+  return `${difference.lead} What should the matches show?`;
+}
+
+/**
+ * The choices offered by a seed-type follow-up.
  *
  * Two choices when the reference already pins the type — "include the other
  * one?" is a yes/no — and all three when nothing implies an answer. The labels
  * stay stable on purpose: they double as the values, and the summary row has to
  * read clearly after the reference is gone.
  */
-export function durationScopeChoices(
+export function seedTypeScopeChoices(
   reference?: ReferenceSeedInfo | null
 ): DurationScopeChoice[] {
   if (reference?.seedType === 'Autoflower') {
@@ -256,7 +312,7 @@ export function questionFor(
   type: TraitType,
   reference?: ReferenceSeedInfo | null
 ): string {
-  if (type === 'duration') return durationQuestion(reference);
+  if (isSeedTypeTrait(type)) return seedTypeQuestion(type, reference);
 
   const spec = FINDER_OPTIONS[type];
   if (reference && spec.referenceQuestion) {

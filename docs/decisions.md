@@ -117,8 +117,8 @@ For a plain-English version, see [`ux-overview.md`](ux-overview.md). For table-l
 
 - One question at a time. A trait pill either commits immediately (single-value statements such as "Easy to grow" or "Autoflower") or opens a short follow-up panel.
 - With a reference strain, questions are phrased as opinions about that strain ("What did the effects balance of {name} feel like to you?") rather than as filters for strangers.
-- A follow-up is skipped when its answer is already known. Choosing Autoflower or Photoperiod before "Fast growing" means the seed-type question is settled and "Fast growing" commits directly.
-- Flagging a trait also flags whatever it implies. "Fast growing" commits the seed-type criterion alongside it, so the exclusion is visible in the summary rather than hidden inside the speed question.
+- A follow-up is skipped when its answer is already known. Choosing Autoflower or Photoperiod before "Fast growing", "High yield" or "Compact height" means the seed-type question is settled and the trait commits directly.
+- Flagging a trait also flags whatever it implies. All three seed-type-sensitive traits ("Fast growing", "High yield", "Compact height") commit the seed-type criterion alongside the trait, so the exclusion is visible in the summary rather than hidden inside the trait's question.
 
 ### 5.3 Seed type: exclusive filters, not scores
 
@@ -143,7 +143,19 @@ For a plain-English version, see [`ux-overview.md`](ux-overview.md). For table-l
 
 **Why:** sorting raw weeks would claim that an 8-week photoperiod flowers faster than a 9-week autoflower, which is false — the photoperiod still needs weeks of vegetive growth. The lean exists because "fast like the strain I already grow" is a type preference as much as a week count; it is capped so a genuinely faster plant can still win.
 
-### 5.5 Avoid-constraint warnings
+### 5.5 Yield and height across seed types
+
+**Decided**
+
+- The catalog's single yield metric is **g/plant** (`yield_outdoor_g_plant`), used for indoor and outdoor grows alike. There is no indoor/outdoor follow-up and no g/m² ranking metric; the old `indoor`/`outdoor`/`either` URL values alias to "any".
+- Both yield and height differ systematically by seed type (catalog medians: 135 g/plant autoflower vs 950 photoperiod; 92 cm autoflower vs 110 cm photoperiod). They rank across types through a **parity factor** rather than a hard filter: each type's value is multiplied by `(benchmarkTypical / typeTypical)^SEED_TYPE_PARITY` with `SEED_TYPE_PARITY = 0.6`. Yield levels onto the photoperiod scale; height levels onto the autoflower (compact) scale.
+- The parity is deliberately partial: an outstanding autoflower can outrank a weak photoperiod, but the biggest photoperiods still lead yield. `0.6` and the type medians are calibrated against the 46-strain catalog and are expected to be retuned when it grows.
+- Charts show the catalog numbers as stored (g/plant, cm) and label them; only ranking and row highlights use the levelled values or type-relative ratios.
+- Old height URL values (`micro`/`tent`/`open`) alias to "any", like the old yield values.
+
+**Why:** raw numbers would make "High yield" a photoperiod list and "Compact height" an autoflower list every time. A hard type filter would hide real cross-type differences; a partial multiplicative parity corrects most of the gap while keeping the catalog's actual differences visible. Highlight labels use type-relative ratios (e.g. ≥1.25× the type's typical yield, ≤0.85× typical height) so a photoperiod is not called compact by autoflower standards or an autoflower modest by photoperiod standards.
+
+### 5.6 Avoid-constraint warnings
 
 **Decided (unbuilt)**
 

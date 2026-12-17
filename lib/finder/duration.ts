@@ -54,22 +54,6 @@ export function weeksToHarvest(
 }
 
 /**
- * The seed type a run restricts to, from its criteria.
- *
- * `null` means both types are allowed. Two type criteria at once is a
- * contradiction (the intersection is empty), so it is read as the union the
- * user actually described: "autoflower or photoperiod", i.e. no restriction.
- */
-export function seedTypeFilter(criteria: {
-  type: string;
-}[]): 'Autoflower' | 'Photoperiod' | null {
-  const auto = criteria.some((criterion) => criterion.type === 'autoflower');
-  const photo = criteria.some((criterion) => criterion.type === 'photoperiod');
-  if (auto === photo) return null;
-  return auto ? 'Autoflower' : 'Photoperiod';
-}
-
-/**
  * Whether a candidate's harvest time can be compared with the reference's.
  *
  * Only same-type strains share a clock we can trust: if the run names an
@@ -84,20 +68,6 @@ export function canCompareSpeed(
   if (!referenceSeedType) return true;
   if (!filter) return true;
   return filter === referenceSeedType;
-}
-
-/**
- * The seed-type restriction in words, for the summary row.
- *
- * The Fast growing criterion stores only "faster is better"; the seed types it
- * settled on live in their own criteria, so this reads them back rather than
- * duplicating the answer.
- */
-export function durationScopeLabel(criteria: { type: string }[]): string {
-  const filter = seedTypeFilter(criteria);
-  if (filter === 'Autoflower') return 'Autoflowers only';
-  if (filter === 'Photoperiod') return 'Photoperiods only';
-  return 'Both types';
 }
 
 /**
