@@ -4,6 +4,8 @@ import { getPool, query } from './db';
 import { hashPassword, verifyPassword, createAuthSession } from './auth';
 import { PROFILE_COOKIE } from './cookies';
 import { cookies } from 'next/headers';
+import { deriveHandleBase, handleCandidate } from './oauth-handle';
+import type { OAuthProvider } from './oauth';
 
 /**
  * Registration and login.
@@ -75,35 +77,9 @@ export async function register(input: {
 
     // Claim the guest profile in place when possible: it keeps the profile id
     // stable, so every event already written stays attached to the account.
-    let profileId: string;
-
-    if (guestProfileId) {
-      // The profile row is created lazily (lib/identity.ts) — a visitor who
-      // registered straight from the auth page never touched the database, so
-      // the row may not exist yet. Claim creates it in that case; without this
-      // the UPDATE would silently match nothing and orphan every draft the
-      // guest collected.
-      const claimed = await client.query<{ id: string }>(
-        `insert into profiles (id, user_id)
-         values ($1, $2)
-         on conflict (id) do update
-           set user_id = excluded.user_id
-           where profiles.user_id is null
-             and profiles.merged_into_profile_id is null
-         returning id`,
-        [guestProfileId, userId]
-      );
-
-      if (claimed.rows.length > 0) {
-        profileId = claimed.rows[0].id;
-      } else {
-        // The guest profile was already claimed by someone else (shared
-        // browser, stale cookie). Fall back to a fresh account profile.
-        profileId = (await createAccountProfile(client, userId)).id;
-      }
-    } else {
-      profileId = (await createAccountProfile(client, userId)).id;
-    }
+    const claimedId = await claimGuestProfile(client, userId, guestProfileId);
+    const profileId =
+      claimedId ?? (await createAccountProfile(client, userId)).id;
 
     await client.query('commit');
     await createAuthSession(userId, profileId);
@@ -127,6 +103,213 @@ async function createAccountProfile(
   );
 
   return created.rows[0];
+}
+
+/**
+ * Claims the browser's anonymous profile for a brand-new account, creating
+ * the row if the guest never touched the database. Returns null when the
+ * profile is already owned elsewhere (shared browser, stale cookie).
+ */
+async function claimGuestProfile(
+  client: PoolClient,
+  userId: string,
+  guestProfileId: string | null
+): Promise<string | null> {
+  if (!guestProfileId) return null;
+
+  const claimed = await client.query<{ id: string }>(
+    `insert into profiles (id, user_id)
+     values ($1, $2)
+     on conflict (id) do update
+       set user_id = excluded.user_id
+       where profiles.user_id is null
+         and profiles.merged_into_profile_id is null
+     returning id`,
+    [guestProfileId, userId]
+  );
+
+  return claimed.rows[0]?.id ?? null;
+}
+
+export type OAuthLoginResult =
+  | { ok: true; userId: string; profileId: string }
+  | { ok: false; error: 'email_unavailable' | 'account_exists' };
+
+async function linkOAuthAccount(
+  client: PoolClient,
+  input: {
+    provider: OAuthProvider;
+    providerAccountId: string;
+    email: string;
+  },
+  userId: string
+): Promise<void> {
+  await client.query(
+    `insert into oauth_accounts (user_id, provider, provider_account_id, email)
+     values ($1, $2, $3, $4)
+     on conflict (provider, provider_account_id) do update
+       set email = excluded.email`,
+    [userId, input.provider, input.providerAccountId, input.email]
+  );
+}
+
+/**
+ * Finds or creates the account behind a verified provider identity.
+ *
+ * Existing OAuth-only accounts (no password) with the same verified email can
+ * be linked across providers. A password account is not auto-linked: the app
+ * has no email verification, so an unverified password registration could
+ * otherwise be pre-hijacked by whoever registered the address first.
+ *
+ * Handles are derived from the provider name or email local part because
+ * social sign-up has no handle field; collisions get a numeric suffix.
+ */
+async function resolveOAuthUser(
+  client: PoolClient,
+  input: {
+    provider: OAuthProvider;
+    providerAccountId: string;
+    email: string;
+    displayName: string | null;
+  }
+): Promise<{ userId: string; created: boolean } | { accountExists: true }> {
+  const linked = await client.query<{ user_id: string }>(
+    `select user_id from oauth_accounts
+      where provider = $1 and provider_account_id = $2`,
+    [input.provider, input.providerAccountId]
+  );
+
+  if (linked.rows[0]) {
+    const userId = linked.rows[0].user_id;
+    await linkOAuthAccount(client, input, userId);
+    return { userId, created: false };
+  }
+
+  const byEmail = await client.query<{
+    id: string;
+    password_hash: string | null;
+  }>(
+    `select id, password_hash from users where lower(email) = lower($1) limit 1`,
+    [input.email]
+  );
+
+  if (byEmail.rows[0]) {
+    if (byEmail.rows[0].password_hash !== null) {
+      return { accountExists: true };
+    }
+    const userId = byEmail.rows[0].id;
+    await linkOAuthAccount(client, input, userId);
+    return { userId, created: false };
+  }
+
+  const base = deriveHandleBase({
+    email: input.email,
+    displayName: input.displayName,
+  });
+
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const candidate = handleCandidate(base, attempt);
+
+    // `on conflict do nothing` covers both email and handle races without
+    // aborting the transaction, so we can inspect which one collided.
+    const inserted = await client.query<{ id: string }>(
+      `insert into users (email, handle)
+       values ($1, $2)
+       on conflict do nothing
+       returning id`,
+      [input.email, candidate]
+    );
+
+    if (inserted.rows[0]) {
+      const userId = inserted.rows[0].id;
+      await linkOAuthAccount(client, input, userId);
+      return { userId, created: true };
+    }
+
+    const racedByEmail = await client.query<{
+      id: string;
+      password_hash: string | null;
+    }>(
+      `select id, password_hash from users where lower(email) = lower($1) limit 1`,
+      [input.email]
+    );
+
+    if (racedByEmail.rows[0]) {
+      if (racedByEmail.rows[0].password_hash !== null) {
+        return { accountExists: true };
+      }
+      const userId = racedByEmail.rows[0].id;
+      await linkOAuthAccount(client, input, userId);
+      return { userId, created: false };
+    }
+  }
+
+  throw new Error('oauth_handle_allocation_failed');
+}
+
+export async function loginWithOAuth(input: {
+  provider: OAuthProvider;
+  providerAccountId: string;
+  email: string;
+  emailVerified: boolean;
+  displayName: string | null;
+}): Promise<OAuthLoginResult> {
+  const email = input.email.trim();
+  if (!input.emailVerified || !email) {
+    return { ok: false, error: 'email_unavailable' };
+  }
+
+  const client = await getPool().connect();
+  const guestProfileId = await currentProfileId();
+  let userId: string;
+  let created: boolean;
+  let profileId: string;
+
+  try {
+    await client.query('begin');
+
+    const resolved = await resolveOAuthUser(client, { ...input, email });
+    if ('accountExists' in resolved) {
+      await client.query('rollback');
+      return { ok: false, error: 'account_exists' };
+    }
+    userId = resolved.userId;
+    created = resolved.created;
+
+    if (created) {
+      const claimedId = await claimGuestProfile(client, userId, guestProfileId);
+      profileId =
+        claimedId ?? (await createAccountProfile(client, userId)).id;
+    } else {
+      const accountProfile = await client.query<{ id: string }>(
+        `select id from profiles
+          where user_id = $1 and merged_into_profile_id is null
+          limit 1`,
+        [userId]
+      );
+
+      profileId =
+        accountProfile.rows[0]?.id ??
+        (await createAccountProfile(client, userId)).id;
+    }
+
+    await client.query('commit');
+  } catch (error) {
+    await client.query('rollback');
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  // An existing account signing in on a guest browser folds the guest
+  // history in, same as password login.
+  if (!created && guestProfileId && guestProfileId !== profileId) {
+    await mergeGuestProfile(guestProfileId, profileId, userId);
+  }
+
+  await createAuthSession(userId, profileId);
+
+  return { ok: true, userId, profileId };
 }
 
 export async function login(input: {

@@ -9,6 +9,16 @@ import { query } from '@/lib/db';
  * path here that leaks an unmoderated opinion.
  */
 
+export interface PublicReviewMedia {
+  id: string;
+  type: 'photo' | 'video';
+  url: string;
+  posterUrl: string | null;
+  caption: string | null;
+  stage: string | null;
+  durationSeconds: number | null;
+}
+
 export interface PublicReview {
   id: string;
   handle: string;
@@ -17,6 +27,21 @@ export interface PublicReview {
   body: string | null;
   createdAt: string;
   likedTraits: string[];
+  media: PublicReviewMedia[];
+}
+
+export async function getApprovedReviewCount(
+  strainId: string
+): Promise<number> {
+  const rows = await query<{ count: string }>(
+    `select count(*)::text as count
+       from strain_opinions
+      where strain_id = $1
+        and status = 'approved'
+        and deleted_at is null`,
+    [strainId]
+  );
+  return Number(rows[0]?.count ?? 0);
 }
 
 export async function getApprovedReviews(
@@ -32,11 +57,15 @@ export async function getApprovedReviews(
     created_at: Date;
     liked_traits: string[] | null;
   }>(
-    `select o.id, u.handle, o.rating, o.sativa_perceived_pct, o.body, o.created_at,
+    // Imported legacy rows have no profile; their author is kept in
+    // source_author so they render alongside member reviews.
+    `select o.id,
+            coalesce(u.handle, o.source_author, 'Grower') as handle,
+            o.rating, o.sativa_perceived_pct, o.body, o.created_at,
             array_remove(array_agg(t.trait_key) filter (where t.sentiment = 'liked'), null) as liked_traits
        from strain_opinions o
-       join profiles p on p.id = o.profile_id
-       join users u on u.id = p.user_id
+       left join profiles p on p.id = o.profile_id
+       left join users u on u.id = p.user_id
        left join opinion_traits t on t.opinion_id = o.id
       where o.strain_id = $1
         and o.status = 'approved'
@@ -47,6 +76,44 @@ export async function getApprovedReviews(
     [strainId, limit]
   );
 
+  if (rows.length === 0) return [];
+
+  const mediaRows = await query<{
+    id: string;
+    opinion_id: string;
+    type: string;
+    url: string;
+    poster_url: string | null;
+    caption: string | null;
+    stage: string | null;
+    duration_seconds: string | null;
+  }>(
+    `select id, opinion_id, type, url, poster_url, caption, stage,
+            duration_seconds
+       from opinion_media
+      where opinion_id = any($1::uuid[])
+        and status = 'approved'
+        and deleted_at is null
+      order by created_at asc`,
+    [rows.map((row) => row.id)]
+  );
+
+  const mediaByOpinion = new Map<string, PublicReviewMedia[]>();
+  for (const media of mediaRows) {
+    const list = mediaByOpinion.get(media.opinion_id) ?? [];
+    list.push({
+      id: media.id,
+      type: media.type === 'image' ? 'photo' : 'video',
+      url: media.url,
+      posterUrl: media.poster_url,
+      caption: media.caption,
+      stage: media.stage,
+      durationSeconds:
+        media.duration_seconds === null ? null : Number(media.duration_seconds),
+    });
+    mediaByOpinion.set(media.opinion_id, list);
+  }
+
   return rows.map((row) => ({
     id: row.id,
     handle: row.handle,
@@ -55,5 +122,6 @@ export async function getApprovedReviews(
     body: row.body,
     createdAt: row.created_at.toISOString(),
     likedTraits: row.liked_traits ?? [],
+    media: mediaByOpinion.get(row.id) ?? [],
   }));
 }

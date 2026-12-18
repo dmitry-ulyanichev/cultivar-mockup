@@ -5,6 +5,7 @@ import {
   FLAVOR_COLORS,
   OTHER_FLAVOR_COLOR,
   getChartFlavors,
+  roundCoord,
   titleCase,
   type ChartFlavorItem,
 } from '@/lib/finder/charts';
@@ -35,7 +36,10 @@ interface Slice {
 
 function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
   const rad = ((angleDeg - 90) * Math.PI) / 180;
-  return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+  return {
+    x: roundCoord(cx + r * Math.cos(rad)),
+    y: roundCoord(cy + r * Math.sin(rad)),
+  };
 }
 
 function createSlicePath(
@@ -96,7 +100,9 @@ function buildSlices(
     let pos = polarToCartesian(cx, cy, r, slice.midAngle);
     if (placed.length > 0) {
       const prev = placed[placed.length - 1];
-      if (Math.hypot(pos.x - prev.x, pos.y - prev.y) < 17) {
+      const dx = pos.x - prev.x;
+      const dy = pos.y - prev.y;
+      if (dx * dx + dy * dy < 17 * 17) {
         r = labelRadius + 7;
         pos = polarToCartesian(cx, cy, r, slice.midAngle);
       }

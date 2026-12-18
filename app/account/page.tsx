@@ -8,6 +8,7 @@ import {
   getPendingReviews,
 } from '@/lib/account-read';
 import { signOutAction } from '@/app/auth/actions';
+import { strainPath } from '@/lib/strain-url';
 import { approveAction, rejectAction } from './moderation-actions';
 
 /**
@@ -78,7 +79,7 @@ async function AccountContent() {
               >
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <Link
-                    href={`/strain/${review.legacyId}`}
+                    href={strainPath(review.breederSlug, review.strainSlug)}
                     className="text-sm font-medium text-mist-200 hover:text-leaf-300"
                   >
                     {review.strainName}
@@ -178,7 +179,7 @@ async function AccountContent() {
                       </span>{' '}
                       on{' '}
                       <Link
-                        href={`/strain/${review.legacyId}`}
+                        href={strainPath(review.breederSlug, review.strainSlug)}
                         className="text-leaf-300 hover:underline"
                       >
                         {review.strainName}

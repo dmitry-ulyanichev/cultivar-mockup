@@ -8,6 +8,7 @@ import {
   balanceLabel,
   spectrumColor,
 } from './balance-spectrum';
+import { roundCoord } from '@/lib/finder/charts';
 
 /**
  * Sativa–indica balance ridge for the match comparison, following the mockup's
@@ -27,11 +28,11 @@ import {
 // Geometry matches the grow-metric and duration ridges so charts placed side
 // by side share the same baseline and horizontal plot span.
 const VIEW_W = 460;
+const WIDE_VIEW_W = 760;
 const VIEW_H = 132;
 const PAD_X = 10;
 const RIDGE_TOP = 26;
 const BASE_Y = 100;
-const PLOT_W = VIEW_W - PAD_X * 2;
 const PEAK_H = BASE_Y - RIDGE_TOP;
 
 /**
@@ -102,14 +103,20 @@ function buildSpread(sativaRatio: number) {
 export function BalanceRidgeChart({
   sativaRatio,
   className = '',
+  wide = false,
 }: {
   /** Percentage of sativa, 0–100. */
   sativaRatio: number;
   className?: string;
+  /** Profile layout: a wider viewBox that fills a full-width card. */
+  wide?: boolean;
 }) {
   const uid = useId();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [hoverIndica, setHoverIndica] = useState<number | null>(null);
+
+  const viewW = wide ? WIDE_VIEW_W : VIEW_W;
+  const plotW = viewW - PAD_X * 2;
 
   const sativa = Math.max(0, Math.min(100, sativaRatio));
   const indica = 100 - sativa;
@@ -137,7 +144,7 @@ export function BalanceRidgeChart({
     }
 
     const safeMax = maxDensity > 0 ? maxDensity : 1;
-    const toX = (value: number) => PAD_X + (value / 100) * PLOT_W;
+    const toX = (value: number) => PAD_X + (value / 100) * plotW;
 
     const line = samples
       .map((density, index) => {
@@ -149,12 +156,12 @@ export function BalanceRidgeChart({
 
     return {
       strokePath: line,
-      areaPath: `${line} L ${(PAD_X + PLOT_W).toFixed(2)} ${BASE_Y} L ${PAD_X} ${BASE_Y} Z`,
+      areaPath: `${line} L ${(PAD_X + plotW).toFixed(2)} ${BASE_Y} L ${PAD_X} ${BASE_Y} Z`,
       densityAt: (value: number) => evalDensity(value) / safeMax,
     };
-  }, [spread]);
+  }, [spread, plotW]);
 
-  const clampX = (value: number) => PAD_X + (value / 100) * PLOT_W;
+  const clampX = (value: number) => PAD_X + (value / 100) * plotW;
   const pinX = clampX(indica);
   const pinY = BASE_Y - densityAt(indica) * PEAK_H;
 
@@ -165,7 +172,7 @@ export function BalanceRidgeChart({
   const pillFor = (text: string, centerX: number, pinTop: number) => {
     const height = 20;
     const width = Math.max(62, text.length * 6.4 + 16);
-    const x = Math.max(PAD_X, Math.min(VIEW_W - PAD_X - width, centerX - width / 2));
+    const x = Math.max(PAD_X, Math.min(viewW - PAD_X - width, centerX - width / 2));
     return { text, x, y: Math.max(0, pinTop - height - 9), width, height };
   };
 
@@ -200,8 +207,8 @@ export function BalanceRidgeChart({
     const svg = svgRef.current;
     if (!svg) return;
     const rect = svg.getBoundingClientRect();
-    const svgX = ((event.clientX - rect.left) / rect.width) * VIEW_W;
-    const raw = ((svgX - PAD_X) / PLOT_W) * 100;
+    const svgX = ((event.clientX - rect.left) / rect.width) * viewW;
+    const raw = ((svgX - PAD_X) / plotW) * 100;
     setHoverIndica(Math.round(Math.max(0, Math.min(100, raw)) / 5) * 5);
   };
 
@@ -237,8 +244,8 @@ export function BalanceRidgeChart({
 
       <svg
         ref={svgRef}
-        viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-        style={{ maxWidth: MAX_WIDTH }}
+        viewBox={`0 0 ${viewW} ${VIEW_H}`}
+        style={wide ? undefined : { maxWidth: MAX_WIDTH }}
         className="h-auto w-full cursor-crosshair touch-none select-none overflow-visible"
         role="img"
         aria-label={`Sativa to indica balance: ${balanceLabel(sativa)}. Typical range ${typicalRangeLabel(spread.typicalLow, spread.typicalHigh)}.`}
@@ -268,7 +275,7 @@ export function BalanceRidgeChart({
             <rect
               x={PAD_X}
               y={RIDGE_TOP - 8}
-              width={PLOT_W}
+              width={plotW}
               height={PEAK_H + 10}
               fill={`url(#${fadeId})`}
             />
@@ -279,9 +286,9 @@ export function BalanceRidgeChart({
         {[25, 50, 75].map((percent) => (
           <line
             key={percent}
-            x1={clampX(percent)}
+            x1={roundCoord(clampX(percent))}
             y1={RIDGE_TOP}
-            x2={clampX(percent)}
+            x2={roundCoord(clampX(percent))}
             y2={BASE_Y}
             stroke={
               percent === 50 ? 'rgba(52, 211, 153, 0.24)' : 'rgba(255, 255, 255, 0.06)'
@@ -304,7 +311,7 @@ export function BalanceRidgeChart({
         <line
           x1={PAD_X}
           y1={BASE_Y}
-          x2={PAD_X + PLOT_W}
+          x2={PAD_X + plotW}
           y2={BASE_Y}
           stroke="rgba(255, 255, 255, 0.14)"
           strokeWidth={1.5}
@@ -312,9 +319,9 @@ export function BalanceRidgeChart({
 
         {/* Typical range along the baseline. */}
         <rect
-          x={typicalX1}
+          x={roundCoord(typicalX1)}
           y={BASE_Y - 2.2}
-          width={Math.max(4, typicalX2 - typicalX1)}
+          width={roundCoord(Math.max(4, typicalX2 - typicalX1))}
           height={4.4}
           rx={2.2}
           fill={typicalAccent}
@@ -329,30 +336,37 @@ export function BalanceRidgeChart({
           }}
         >
           <line
-            x1={pinX}
-            y1={pinY}
-            x2={pinX}
+            x1={roundCoord(pinX)}
+            y1={roundCoord(pinY)}
+            x2={roundCoord(pinX)}
             y2={BASE_Y + 4}
             stroke="#FFFFFF"
             strokeWidth={2}
             strokeLinecap="round"
           />
-          <circle cx={pinX} cy={pinY} r={5} fill="#FFFFFF" stroke="#0D0F12" strokeWidth={2} />
+          <circle
+            cx={roundCoord(pinX)}
+            cy={roundCoord(pinY)}
+            r={5}
+            fill="#FFFFFF"
+            stroke="#0D0F12"
+            strokeWidth={2}
+          />
           {!isHovering && (
             <>
               <rect
-                x={restPill.x}
-                y={restPill.y}
-                width={restPill.width}
-                height={restPill.height}
+                x={roundCoord(restPill.x)}
+                y={roundCoord(restPill.y)}
+                width={roundCoord(restPill.width)}
+                height={roundCoord(restPill.height)}
                 rx={5}
                 fill="#1C2230"
                 stroke="rgba(255, 255, 255, 0.28)"
                 strokeWidth={1}
               />
               <text
-                x={restPill.x + restPill.width / 2}
-                y={restPill.y + 13.5}
+                x={roundCoord(restPill.x + restPill.width / 2)}
+                y={roundCoord(restPill.y + 13.5)}
                 textAnchor="middle"
                 fill="#F3F5F8"
                 fontSize={10.5}
@@ -369,21 +383,28 @@ export function BalanceRidgeChart({
         {isHovering && hoverX !== null && hoverY !== null && hoverPill && (
           <g className="pointer-events-none">
             <line
-              x1={hoverX}
-              y1={hoverY}
-              x2={hoverX}
+              x1={roundCoord(hoverX)}
+              y1={roundCoord(hoverY)}
+              x2={roundCoord(hoverX)}
               y2={BASE_Y + 4}
               stroke={hoverColor}
               strokeOpacity={0.75}
               strokeWidth={1.6}
               strokeDasharray="3 3"
             />
-            <circle cx={hoverX} cy={hoverY} r={5.5} fill={hoverColor} stroke="#0D0F12" strokeWidth={2} />
+            <circle
+              cx={roundCoord(hoverX)}
+              cy={roundCoord(hoverY)}
+              r={5.5}
+              fill={hoverColor}
+              stroke="#0D0F12"
+              strokeWidth={2}
+            />
             <rect
-              x={hoverPill.x}
-              y={hoverPill.y}
-              width={hoverPill.width}
-              height={hoverPill.height}
+              x={roundCoord(hoverPill.x)}
+              y={roundCoord(hoverPill.y)}
+              width={roundCoord(hoverPill.width)}
+              height={roundCoord(hoverPill.height)}
               rx={5}
               fill="#1C2230"
               stroke={hoverColor}
@@ -391,8 +412,8 @@ export function BalanceRidgeChart({
               strokeWidth={1}
             />
             <text
-              x={hoverPill.x + hoverPill.width / 2}
-              y={hoverPill.y + 13.5}
+              x={roundCoord(hoverPill.x + hoverPill.width / 2)}
+              y={roundCoord(hoverPill.y + 13.5)}
               textAnchor="middle"
               fill="#F3F5F8"
               fontSize={10.5}
@@ -412,7 +433,7 @@ export function BalanceRidgeChart({
         ].map((tick) => (
           <text
             key={tick.percent}
-            x={clampX(tick.percent)}
+            x={roundCoord(clampX(tick.percent))}
             y={BASE_Y + 17}
             textAnchor={tick.anchor}
             fill={tick.color}

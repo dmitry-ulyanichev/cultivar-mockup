@@ -8,6 +8,7 @@ import {
 } from '@/lib/finder/charts';
 import type { Criterion } from '@/lib/finder/scoring';
 import type { FinderMatchRow, FinderStrainSummary } from '@/lib/finder/types';
+import { strainPath } from '@/lib/strain-url';
 import type { ChartedTrait } from './charts/comparison-chart-stack';
 import { durationScaleFor } from './charts/duration-ridge-chart';
 import { getFlavorColor } from './charts/flavor-pie-chart';
@@ -235,7 +236,7 @@ export function MatchTileView({ trait, matches, reference, criteria }: Props) {
               }`}
             >
               <a
-                href={`/strain/${tile.strain.legacyId}`}
+                href={strainPath(tile.strain.breederSlug, tile.strain.slug)}
                 title="Full strain profile"
                 className="group flex min-w-0 items-start justify-between gap-2 rounded"
               >

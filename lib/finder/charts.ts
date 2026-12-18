@@ -66,6 +66,20 @@ export const ALL_EFFECT_KEYS = [
 export const titleCase = (value: string) =>
   value.length === 0 ? value : value[0].toUpperCase() + value.slice(1);
 
+/**
+ * Round a computed SVG coordinate before it reaches React.
+ *
+ * Trig and kernel math (`Math.cos`, `Math.sin`, `Math.exp`) can differ in the
+ * last bits between Node and the browser's JS engine. Those tiny differences
+ * change serialized SVG attributes and trip hydration. A hundredth of a unit is
+ * invisible at chart scale and stable across both engines.
+ */
+export function roundCoord(value: number, decimals = 2): number {
+  if (!Number.isFinite(value)) return 0;
+  const factor = 10 ** decimals;
+  return Math.round(value * factor) / factor;
+}
+
 const sumFamily = (traits: Record<string, number>, family: string) =>
   Object.entries(traits).reduce(
     (sum, [key, weight]) =>

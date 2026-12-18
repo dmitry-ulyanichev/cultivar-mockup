@@ -15,7 +15,8 @@ import { submitReviewAction, type ReviewFormState } from './review-actions';
 const initial: ReviewFormState = { status: 'idle', message: null };
 
 interface Props {
-  legacyId: string;
+  breederSlug: string;
+  strainSlug: string;
   strainName: string;
   /** Catalog traits for this strain, so the picker offers real keys. */
   traits: { traitKey: string; label: string }[];
@@ -33,7 +34,8 @@ interface Props {
 }
 
 export function ReviewForm({
-  legacyId,
+  breederSlug,
+  strainSlug,
   strainName,
   traits,
   draft,
@@ -77,7 +79,8 @@ export function ReviewForm({
 
   return (
     <form action={formAction} className="flex flex-col gap-6">
-      <input type="hidden" name="legacyId" value={legacyId} />
+      <input type="hidden" name="breederSlug" value={breederSlug} />
+      <input type="hidden" name="strainSlug" value={strainSlug} />
       {liked.map((key) => (
         <input key={key} type="hidden" name="likedTraits" value={key} />
       ))}

@@ -2,9 +2,9 @@
 
 Data-first cannabis seed discovery and strain comparison for home growers.
 
-This repository started as a design mockup and is now becoming the real
-application. The mockup is preserved in `mockup/` and remains the reference for
-look and interaction where the notes below do not say otherwise.
+This repository started as a design mockup and is now the real application. The
+mockup is preserved in `mockup/` as a reference for look and interaction where
+the notes below do not say otherwise.
 
 ## Layout
 
@@ -17,6 +17,11 @@ look and interaction where the notes below do not say otherwise.
 | `db/smoke_test.sql` | Constraint and trigger smoke test |
 | `docs/` | Design decisions, data model, and a plain-English overview |
 | `mockup/` | Original Vite + React mockup, kept for reference |
+
+The catalog is populated from the GrowDiaries source database by the standalone
+importer at `../strainyard-importer` (own repo, CLI and nightly schedule). The
+importer handles source access and only the target schema in this repo owns the
+tables and aggregate logic it writes to.
 
 ## What is built so far
 
@@ -34,10 +39,17 @@ look and interaction where the notes below do not say otherwise.
 - **Match comparison.** Any result row expands into side-by-side charts for the
   traits that were chosen — flavor, effects, balance, ease, and speed — with the
   match on the left and the reference strain on the right.
-- **Strain pages.** `/strain/[legacyId]` is prerendered per strain and records
+- **Strain pages.** `/strain/[breederSlug]/[strainSlug]` is prerendered per strain and records
   views and dwell from the browser.
-- **Accounts and reviews.** Registration, sign-in, review submission, and
-  human moderation (see `docs/decisions.md`).
+- **Source-backed catalog.** Qualifying source strains (at least five qualifying
+  harvests) and all of their harvests are imported as `origin = 'legacy'`
+  opinions by `../strainyard-importer`; imported and approved user opinions
+  share the same weight. Catalog aggregates (`strains` columns and
+  `strain_traits`) are refreshed by `refresh_strain_aggregates(strain_id)` when a
+  sync changes a strain or a user review is approved.
+- **Accounts and reviews.** Registration, sign-in (email/password or Google and
+  Apple OAuth), review submission, and human moderation (see
+  `docs/decisions.md`).
 
 The home page is the finder itself. A first-time visitor has no history, so
 showing recommendations would be pretending to know them.
@@ -54,8 +66,9 @@ showing recommendations would be pretending to know them.
   while the static shell and heading prerender.
 - Finder scoring (`lib/finder/scoring.ts`, `lib/finder/duration.ts`,
   `lib/finder/similarity.ts`) is pure and unit-tested on the server. It loads the
-  whole catalog in memory, which is correct at 46 strains; scalar filters should
-  move into SQL before the catalog grows into the thousands.
+  whole catalog in memory, which is correct at the current catalog size (dozens
+  of strains); scalar filters should move into SQL before the catalog grows into
+  the thousands.
 - The finder measures growth speed on one shared clock. Autoflower and
   photoperiod durations are different measurements in the catalog, so
   cross-type speed comparisons go through `weeksToHarvest` — see
@@ -72,9 +85,15 @@ showing recommendations would be pretending to know them.
 npm install
 npm run db:up         # start PostgreSQL 16 on port 5434
 npm run db:migrate    # apply db/migrations/*.sql
-npm run db:seed       # import the catalog from mockup/
 npm run db:smoke      # verify constraints, generated columns, triggers
 npm run dev           # http://localhost:3000
+```
+
+The catalog is populated from the GrowDiaries source database by the standalone
+importer at `../strainyard-importer`:
+
+```bash
+cd ../strainyard-importer && ./scripts/sync.sh
 ```
 
 `/health` confirms the app can reach the database. `npm run test` runs the
@@ -92,11 +111,21 @@ production build has no such restriction.
 ## Database
 
 - Local Postgres runs in Docker on **port 5434**. Port 5433 is intentionally
-  unused because an unrelated SSH tunnel occupies it on this machine.
+  unused by this app because the source SSH tunnel occupies it on this machine.
 - Override the connection with `DATABASE_URL`; see `.env.example`.
 - Migrations are hand-written SQL, applied once each and checksummed. Editing
   an applied migration fails by design — add a new file instead.
-- `npm run db:reset` recreates the volume and re-applies all migrations.
+- `npm run db:reset` recreates the volume and re-applies all migrations; the
+  catalog starts empty until the importer runs.
+- **Catalog identity.** A strain is identified by its breeder slug and strain
+  slug (`/strain/royal-queen-seeds/white-widow`), not a global slug. Breeders
+  created without a code get a unique 2–6 uppercase code from a trigger.
+- **Imported opinions.** Source harvests are stored in `strain_opinions` with
+  `origin = 'legacy'`, `status = 'approved'`, `source_ref = diary_url`, and
+  `source_author = grower`. User reviews use `origin = 'user'`. The importer
+  reads and writes only `origin = 'legacy'` rows and never touches user data.
+  Ratings are stored on a 1–5 scale (`rating = rating_raw / 2` when
+  `rating_scale = 10`).
 
 ## Conventions
 

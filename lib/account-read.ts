@@ -13,7 +13,8 @@ export interface PendingReview {
   id: string;
   handle: string;
   strainName: string;
-  legacyId: string;
+  breederSlug: string;
+  strainSlug: string;
   rating: number | null;
   body: string | null;
   sativaPerceivedPct: number | null;
@@ -25,18 +26,21 @@ export async function getPendingReviews(limit = 50): Promise<PendingReview[]> {
     id: string;
     handle: string;
     name: string;
-    legacy_id: string;
+    breeder_slug: string;
+    strain_slug: string;
     rating: string | null;
     body: string | null;
     sativa_perceived_pct: number | null;
     created_at: Date;
   }>(
-    `select o.id, u.handle, s.name, s.legacy_id, o.rating, o.body,
-            o.sativa_perceived_pct, o.created_at
+    `select o.id, u.handle, s.name,
+            b.slug as breeder_slug, s.slug as strain_slug,
+            o.rating, o.body, o.sativa_perceived_pct, o.created_at
        from strain_opinions o
        join profiles p on p.id = o.profile_id
        join users u on u.id = p.user_id
        join strains s on s.id = o.strain_id
+       join breeders b on b.id = s.breeder_id
       where o.status = 'pending'
         and o.deleted_at is null
       order by o.created_at asc
@@ -48,7 +52,8 @@ export async function getPendingReviews(limit = 50): Promise<PendingReview[]> {
     id: row.id,
     handle: row.handle,
     strainName: row.name,
-    legacyId: row.legacy_id,
+    breederSlug: row.breeder_slug,
+    strainSlug: row.strain_slug,
     rating: row.rating === null ? null : Number(row.rating),
     body: row.body,
     sativaPerceivedPct: row.sativa_perceived_pct,
@@ -59,7 +64,8 @@ export async function getPendingReviews(limit = 50): Promise<PendingReview[]> {
 export interface AuthoredReview {
   id: string;
   strainName: string;
-  legacyId: string;
+  breederSlug: string;
+  strainSlug: string;
   status: string;
   rating: number | null;
   body: string | null;
@@ -75,17 +81,20 @@ export async function getAuthoredReviews(
   const rows = await query<{
     id: string;
     name: string;
-    legacy_id: string;
+    breeder_slug: string;
+    strain_slug: string;
     status: string;
     rating: string | null;
     body: string | null;
     created_at: Date;
     ai_verdict: { reason?: string } | null;
   }>(
-    `select o.id, s.name, s.legacy_id, o.status, o.rating, o.body, o.created_at,
-            o.ai_verdict
+    `select o.id, s.name,
+            b.slug as breeder_slug, s.slug as strain_slug,
+            o.status, o.rating, o.body, o.created_at, o.ai_verdict
        from strain_opinions o
        join strains s on s.id = o.strain_id
+       join breeders b on b.id = s.breeder_id
       where o.profile_id = $1
         and o.deleted_at is null
       order by o.created_at desc
@@ -96,7 +105,8 @@ export async function getAuthoredReviews(
   return rows.map((row) => ({
     id: row.id,
     strainName: row.name,
-    legacyId: row.legacy_id,
+    breederSlug: row.breeder_slug,
+    strainSlug: row.strain_slug,
     status: row.status,
     rating: row.rating === null ? null : Number(row.rating),
     body: row.body,

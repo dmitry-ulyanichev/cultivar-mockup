@@ -34,8 +34,8 @@ begin
 
   insert into breeders (name, slug, code) values ('Example Seeds', 'example-seeds', 'ES') returning id into v_breeder;
 
-  insert into strains (breeder_id, name, slug, seed_type, genetics_type, sativa_ratio)
-    values (v_breeder, 'Smoke Test Strain', 'smoke-test-strain', 'Photoperiod', 'Sativa-dominant', 70)
+  insert into strains (breeder_id, name, slug, seed_type, sativa_ratio)
+    values (v_breeder, 'Smoke Test Strain', 'smoke-test-strain', 'Photoperiod', 70)
     returning id into v_strain;
 
   insert into strains (breeder_id, name, slug)

@@ -27,6 +27,7 @@ import type {
   FinderMatchesResponse,
   FinderStrainSummary,
 } from '@/lib/finder/types';
+import { strainPath } from '@/lib/strain-url';
 import { MatchResultsPanel } from './match-results-panel';
 
 /**
@@ -55,7 +56,8 @@ interface Props {
 
 interface ReferenceChoice {
   id: string;
-  legacyId: string;
+  breederSlug: string;
+  slug: string;
   name: string;
   breeder: string;
   breederCode: string;
@@ -860,7 +862,8 @@ export function ConversationalFinder({
     commit(criteria, choice.id);
     setReference({
       id: choice.id,
-      legacyId: choice.legacyId,
+      breederSlug: choice.breederSlug,
+      slug: choice.slug,
       name: choice.name,
       breeder: choice.breeder,
       breederCode: choice.breederCode,
@@ -988,7 +991,8 @@ export function ConversationalFinder({
       const choice = suggestions[highlighted];
       chooseReference({
         id: choice.id,
-        legacyId: choice.legacyId,
+        breederSlug: choice.breederSlug,
+        slug: choice.slug,
         name: choice.name,
         breeder: choice.breeder,
         breederCode: choice.breederCode,
@@ -1103,7 +1107,8 @@ export function ConversationalFinder({
                         event.preventDefault();
                         chooseReference({
                           id: candidate.id,
-                          legacyId: candidate.legacyId,
+                          breederSlug: candidate.breederSlug,
+                          slug: candidate.slug,
                           name: candidate.name,
                           breeder: candidate.breeder,
                           breederCode: candidate.breederCode,
@@ -1360,7 +1365,7 @@ export function ConversationalFinder({
                         <div className="mt-0.5 text-xs leading-snug">
                           {reference ? (
                             <a
-                              href={`/strain/${reference.legacyId}`}
+                              href={strainPath(reference.breederSlug, reference.slug)}
                               className="font-medium text-leaf-300 underline decoration-leaf-300/45 underline-offset-2 transition-colors hover:text-leaf-300/80"
                             >
                               {reference.name}

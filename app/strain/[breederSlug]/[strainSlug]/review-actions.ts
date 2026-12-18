@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { strainPath } from '@/lib/strain-url';
 import { submitReview } from '@/lib/reviews';
 
 /**
@@ -22,7 +23,8 @@ export async function submitReviewAction(
   _prev: ReviewFormState,
   formData: FormData
 ): Promise<ReviewFormState> {
-  const legacyId = asText(formData.get('legacyId'));
+  const breederSlug = asText(formData.get('breederSlug'));
+  const strainSlug = asText(formData.get('strainSlug'));
   const rawRating = asText(formData.get('rating'));
   const body = asText(formData.get('body')) || null;
 
@@ -46,7 +48,8 @@ export async function submitReviewAction(
     .filter((value): value is string => typeof value === 'string');
 
   const result = await submitReview({
-    legacyId,
+    breederSlug,
+    strainSlug,
     rating,
     body,
     sativaPerceivedPct,
@@ -66,7 +69,7 @@ export async function submitReviewAction(
     };
   }
 
-  revalidatePath(`/strain/${legacyId}`);
+  revalidatePath(strainPath(breederSlug, strainSlug));
 
   if (result.status === 'rejected') {
     return {

@@ -21,7 +21,8 @@ export interface OdorBreakdown {
 
 export interface FinderStrainSummary {
   id: string;
-  legacyId: string;
+  breederSlug: string;
+  slug: string;
   name: string;
   breeder: string;
   breederCode: string;

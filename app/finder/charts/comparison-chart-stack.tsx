@@ -45,7 +45,7 @@ export function isChartedTrait(type: TraitType): type is ChartedTrait {
  * pick the traits. Groups only affect layout: within a group the charts sit
  * side by side when there is no reference strain.
  */
-const CHART_GROUPS: ReadonlyArray<ReadonlyArray<TraitType>> = [
+export const CHART_GROUPS: ReadonlyArray<ReadonlyArray<TraitType>> = [
   ['flavor', 'effects'],
   ['balance', 'yield', 'duration', 'height'],
   ['low-odor', 'ease'],
@@ -66,7 +66,7 @@ export const CHART_TITLES: Record<string, string> = {
   'low-odor': 'Odor level',
 };
 
-function durationTitle(seedType: string | null): string {
+export function durationTitle(seedType: string | null): string {
   if (seedType === 'Autoflower') return 'Seed-to-harvest time';
   if (seedType === 'Photoperiod') return 'Flower time';
   return 'Grow time';

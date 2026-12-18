@@ -23,7 +23,8 @@ export interface ReviewDraft {
 }
 
 export interface ReviewInput {
-  legacyId: string;
+  breederSlug: string;
+  strainSlug: string;
   rating: number | null;
   body: string | null;
   sativaPerceivedPct: number | null;
@@ -153,8 +154,11 @@ export async function submitReview(input: ReviewInput): Promise<SubmitResult> {
   if (!user) return { ok: false, error: 'unauthenticated' };
 
   const strains = await query<{ id: string }>(
-    'select id from strains where legacy_id = $1',
-    [input.legacyId]
+    `select s.id
+       from strains s
+       join breeders b on b.id = s.breeder_id
+      where b.slug = $1 and s.slug = $2`,
+    [input.breederSlug, input.strainSlug]
   );
 
   const strainId = strains[0]?.id;

@@ -1,7 +1,7 @@
 # StrainYard — Data Model Reference
 
-**Status:** initial schema plus catalog attributes  
-**Last updated:** 2026-12-16  
+**Status:** initial schema plus catalog attributes, legacy import, and derived catalog aggregates  
+**Last updated:** 2026-12-18  
 **Executable schema:** [`db/migrations/0001_init.sql`](../db/migrations/0001_init.sql), with later migrations applied in order
 
 This document explains intent, invariants, and retention. Column types live in the SQL file.
@@ -15,7 +15,7 @@ This document explains intent, invariants, and retention. Column types live in t
 - Canonical trait keys are language-neutral: `flavor:mint`, `effect:relaxed`, `side_effect:anxiety`, `use:sleep`.
 - Soft deletion uses `deleted_at`. Administrative takedowns use `status = 'hidden'`.
 - Metric units are canonical. Imperial columns are generated.
-- Catalog tables (`breeders`, `strains`, `strain_traits`) carry the scalars and trait weights the finder scores. The mockup's richer shape — full distributions, per-vote balance, smell breakdowns — is not imported; the catalog stores the median of each distribution, which is what ranking uses today.
+- Catalog tables (`breeders`, `strains`, `strain_traits`) carry the scalars and trait weights the finder scores. The catalog is populated from the GrowDiaries source database by the standalone importer (`../../strainyard-importer`); harvest rows become legacy opinions and the catalog aggregates are derived from approved legacy and user opinions by `refresh_strain_aggregates(strain_id)`. The mockup's richer distributions are not stored; the catalog keeps one summary value per trait (median/mean as defined in the function), which is what ranking uses today.
 
 ---
 
@@ -97,14 +97,17 @@ Per-profile, per-category priority (flavor, effects, grow, etc.). This is where 
 ## Opinions
 
 ### `strain_opinions`
-One editable opinion per user per strain; many legacy/import rows per strain are allowed.
+One editable opinion per user per strain; many legacy/imported rows per strain are allowed.
 
-Fields cover rating, review text, perceived and preferred sativa balance, environment, grow difficulty, odor, cycle/flower days, outdoor harvest timing, height, yield, outdoor region/elevation, moderation status, and content version.
+Fields cover rating, review text, perceived and preferred sativa balance, environment, grow difficulty, odor, cycle/flower days, outdoor harvest timing, height, yield, outdoor region/elevation, moderation status, and content version. Imported source rows keep their grower name in `source_author` and their source identifier in `source_ref`; they have `origin = 'legacy'`, `status = 'approved'`, and no profile.
 
 Invariants:
 
-- `origin = 'user'` requires `profile_id`.
+- `origin = 'user'` requires `profile_id`; `origin = 'legacy'` rows are source-imported harvests with `profile_id` null.
 - Unique `(profile_id, strain_id)` where `profile_id` is not null and not deleted.
+- One imported source row per target strain and source reference: unique `(strain_id, source_ref)` where `source_ref` is not null (`source_ref = diary_url`). Imported rows are updated in place; rows absent from a sync snapshot are soft-deleted (`deleted_at`).
+- Ratings are stored on a 1–5 scale; an imported 0–10 rating is normalized as `rating = rating_raw / 2` (rounded to one decimal), preserving `rating_raw` and `rating_scale = 10`. Constraints accept 0.5–5 so a 1/10 source rating can be represented.
+- Approved legacy and user opinions carry equal weight in catalog aggregates; the importer never reads or modifies `origin = 'user'` rows.
 - `sativa_preferred_pct = sativa_perceived_pct` means "just right"; null means unanswered.
 - `region_id` is only set for outdoor or greenhouse grows.
 - `harvest_month` is 1–12 and `harvest_week` is 1–5; they are either both set or both null. Compare climates in hemisphere-normalized terms, since a southern outdoor harvest falls in March–April.
@@ -112,6 +115,8 @@ Invariants:
 
 ### `opinion_traits`
 Multi-valued traits with `sentiment` (`liked`, `disliked`, `experienced`). Canonical keys only. No per-trait source or confidence in the first release.
+
+Imported harvests map positive effects to `effect:<label>` (`liked`), taste labels to `flavor:<label>` (`liked`), and negative effects to `side_effect:<label>` (`disliked`), using slugified language-neutral labels.
 
 ### `opinion_media`
 Photos/videos attached to an opinion. Includes grow `stage`, video poster/duration, moderation status, and like count.
@@ -178,9 +183,11 @@ Community reports, author appeals, and the operational review queue.
 ## Catalog and editorial content
 
 ### `breeders` and `strains`
-The scored catalog. `breeders` carries a short uppercase `code` (2–6 characters, unique), which is the inline mnemonic the mockup shows — "Gorilla Cookies Auto (FB)".
+The scored catalog. `breeders` carries a short uppercase `code` (2–6 characters, unique), which is the inline mnemonic the UI shows — "Gorilla Cookies Auto (FB)". A `before insert` trigger derives a unique code from the breeder name when no code is supplied (e.g. Fast Buds → FB, Royal Queen Seeds → RQS; collisions get a numeric suffix).
 
-`strains` is keyed to a breeder and carries the scalars ranking uses: `seed_type`, `genetics_type`, `sativa_ratio`, `rating`, `popularity_views`, `trending_score`, `odor_level`, `ease_easy/medium/hard`, `duration_weeks`, `height_cm`, `yield_indoor_g_m2`, `yield_outdoor_g_plant`, and `tags`. `legacy_id` preserves the mockup's identifier, so the seed script is idempotent and old links can be mapped later.
+`strains` is keyed to a breeder and uniquely addressed by `(breeder_id, slug)`, so the public URL is `/strain/<breeder-slug>/<strain-slug>`; the former global slug and `legacy_id` columns were removed for the source-backed catalog. It carries the scalars ranking uses: `seed_type`, `sativa_ratio`, `rating`, `popularity_views`, `trending_score`, `odor_level`, `ease_easy/medium/hard`, `duration_weeks`, `height_cm`, `yield_indoor_g_m2`, `yield_outdoor_g_plant`, and `tags`.
+
+The derived catalog columns are refreshed by `refresh_strain_aggregates(strain_id)` over approved, non-deleted opinions (legacy and user equally weighted). It is called by the importer for affected strains and by review approval. `seed_type` comes from the source; `short_note`, `tags`, `popularity_views`, and `trending_score` remain from the original mockup schema and are not populated by the importer yet (defaults/empty).
 
 Two field-level caveats matter for correctness:
 
@@ -188,7 +195,7 @@ Two field-level caveats matter for correctness:
 - **Ease is a split, not a score.** `ease_easy`, `ease_medium`, and `ease_hard` are grower shares that sum to 100; ranking weighs the easy share against the hard share rather than picking one number.
 
 ### `strain_traits`
-Flavor and effect weights using the same canonical keys as user opinions (`flavor:berries`, `effect:relaxed`), so catalog data and opinion data are queried identically. One key convention for both is the point.
+Flavor and effect weights using the same canonical keys as user opinions (`flavor:berries`, `effect:relaxed`), so catalog data and opinion data are queried identically. One key convention for both is the point. `refresh_strain_aggregates` rebuilds a strain's rows from distinct approved-opinion trait mentions (sentiment `liked` or `experienced`).
 
 ### `curated_lists` / `curated_list_items`
 The mockup's carousels ("Most Viewed," "Trending," "Purple Strains") are editorial lists. A list row stores its editorial identity (`slug`, `kind`, `sort_mode`) and its source-language text; other locales live in `content_translations`, not as parallel columns. A list is one entity with a stable slug shared across locales, so links work in every language.
@@ -235,7 +242,7 @@ Raw partitions are dropped only after their snapshot commits.
 ## Core invariants
 
 1. A guest never owns an opinion row. Drafts are promoted on review submission.
-2. An opinion belongs to exactly one profile and one strain; user opinions are unique per pair.
+2. An opinion belongs to exactly one profile and one strain; user opinions are unique per pair, while legacy imported opinions are unique per `(strain_id, source_ref)`.
 3. A like targets exactly one object.
 4. Replies never exceed depth 2.
 5. A principal ranking is unique per owner.
@@ -246,3 +253,5 @@ Raw partitions are dropped only after their snapshot commits.
 10. Projections are durable; raw events are not.
 11. Ease shares (`ease_easy` + `ease_medium` + `ease_hard`) sum to 100 when present.
 12. A breeder `code` is unique and 2–6 uppercase characters.
+13. Imported legacy opinions carry `origin = 'legacy'`, `status = 'approved'`, a non-null `source_ref`, and no profile; the importer updates only `origin = 'legacy'`.
+14. Approved legacy and user opinions carry equal weight in catalog aggregates; anything that changes the approved-opinion set for a strain refreshes its aggregates.

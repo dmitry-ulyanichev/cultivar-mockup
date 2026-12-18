@@ -6,6 +6,7 @@ import {
   getEffectRadarScaleMaxs,
   getEffectShares,
   getSecondaryEffectShares,
+  roundCoord,
   titleCase,
 } from '@/lib/finder/charts';
 
@@ -50,6 +51,8 @@ interface Props {
   compact?: boolean;
   minimal?: boolean;
   showHeader?: boolean;
+  /** Optional heading override; the aria label still names the strain. */
+  headerTitle?: string;
   /** Shared outer-ring ceiling; pass the same value to both compared dials. */
   scaleMax?: number;
   /** Profiles of every strain in the comparison, used to derive a shared scale. */
@@ -63,6 +66,7 @@ export function EffectsRadarChart({
   compact = false,
   minimal = false,
   showHeader = true,
+  headerTitle,
   scaleMax: scaleMaxProp,
   strainsForScale,
 }: Props) {
@@ -95,8 +99,8 @@ export function EffectsRadarChart({
     const angleDeg = (index * 360) / count;
     const rad = ((angleDeg - 90) * Math.PI) / 180;
     return {
-      x: cx + radius * Math.cos(rad),
-      y: cy + radius * Math.sin(rad),
+      x: roundCoord(cx + radius * Math.cos(rad)),
+      y: roundCoord(cy + radius * Math.sin(rad)),
       angleDeg,
     };
   };
@@ -159,7 +163,7 @@ export function EffectsRadarChart({
         <div className="flex w-full items-baseline justify-between gap-2 self-start">
           <div className="min-w-0">
             <h4 className="truncate text-sm font-semibold text-mist-50">
-              {strainName}
+              {headerTitle ?? strainName}
             </h4>
           </div>
           {activeEffect && activePercent !== null && (

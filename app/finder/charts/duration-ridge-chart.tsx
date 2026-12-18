@@ -2,6 +2,7 @@
 
 import { useId, useMemo, useRef, useState } from 'react';
 import { getWeeksScale } from '@/lib/finder/duration';
+import { roundCoord } from '@/lib/finder/charts';
 
 /**
  * Duration ridge, the finder's port of the mockup's `DensityRangeBar`.
@@ -243,9 +244,9 @@ export function DurationRidgeChart({
           </linearGradient>
           <clipPath id={coreClipId}>
             <rect
-              x={typicalX1}
+              x={roundCoord(typicalX1)}
               y={0}
-              width={Math.max(1, typicalX2 - typicalX1)}
+              width={roundCoord(Math.max(1, typicalX2 - typicalX1))}
               height={BASE_Y}
             />
           </clipPath>
@@ -254,9 +255,9 @@ export function DurationRidgeChart({
         {scale.ticks.map((tick) => (
           <line
             key={`grid-${tick}`}
-            x1={toX(tick)}
+            x1={roundCoord(toX(tick))}
             y1={RIDGE_TOP - 4}
-            x2={toX(tick)}
+            x2={roundCoord(toX(tick))}
             y2={BASE_Y}
             stroke="rgba(255, 255, 255, 0.05)"
             strokeWidth={1}
@@ -271,18 +272,18 @@ export function DurationRidgeChart({
         />
 
         <line
-          x1={typicalX1}
-          y1={typicalY1}
-          x2={typicalX1}
+          x1={roundCoord(typicalX1)}
+          y1={roundCoord(typicalY1)}
+          x2={roundCoord(typicalX1)}
           y2={BASE_Y}
           stroke={accentColor}
           strokeOpacity={0.42}
           strokeDasharray="2 3"
         />
         <line
-          x1={typicalX2}
-          y1={typicalY2}
-          x2={typicalX2}
+          x1={roundCoord(typicalX2)}
+          y1={roundCoord(typicalY2)}
+          x2={roundCoord(typicalX2)}
           y2={BASE_Y}
           stroke={accentColor}
           strokeOpacity={0.42}
@@ -308,9 +309,9 @@ export function DurationRidgeChart({
         />
 
         <rect
-          x={typicalX1}
+          x={roundCoord(typicalX1)}
           y={BASE_Y - 2.2}
-          width={Math.max(4, typicalX2 - typicalX1)}
+          width={roundCoord(Math.max(4, typicalX2 - typicalX1))}
           height={4.4}
           rx={2.2}
           fill={accentColor}
@@ -324,17 +325,17 @@ export function DurationRidgeChart({
           }}
         >
           <line
-            x1={avgX}
-            y1={avgY}
-            x2={avgX}
+            x1={roundCoord(avgX)}
+            y1={roundCoord(avgY)}
+            x2={roundCoord(avgX)}
             y2={BASE_Y + 3}
             stroke="#F3F5F8"
             strokeWidth={1.9}
             strokeLinecap="round"
           />
           <circle
-            cx={avgX}
-            cy={avgY}
+            cx={roundCoord(avgX)}
+            cy={roundCoord(avgY)}
             r={4.5}
             fill="#F3F5F8"
             stroke="#0D0F12"
@@ -343,18 +344,18 @@ export function DurationRidgeChart({
           {!isHovering && (
             <>
               <rect
-                x={badgeX}
-                y={badgeY}
-                width={badgeWidth}
-                height={badgeHeight}
+                x={roundCoord(badgeX)}
+                y={roundCoord(badgeY)}
+                width={roundCoord(badgeWidth)}
+                height={roundCoord(badgeHeight)}
                 rx={4.5}
                 fill="#1C2230"
                 stroke="rgba(255, 255, 255, 0.28)"
                 strokeWidth={1}
               />
               <text
-                x={badgeX + badgeWidth / 2}
-                y={badgeY + 13.5}
+                x={roundCoord(badgeX + badgeWidth / 2)}
+                y={roundCoord(badgeY + 13.5)}
                 textAnchor="middle"
                 fill="#F3F5F8"
                 fontSize={10.5}
@@ -370,9 +371,9 @@ export function DurationRidgeChart({
         {isHovering && hoverX !== null && hoverY !== null && (
           <g className="pointer-events-none">
             <line
-              x1={hoverX}
+              x1={roundCoord(hoverX)}
               y1={RIDGE_TOP - 4}
-              x2={hoverX}
+              x2={roundCoord(hoverX)}
               y2={BASE_Y + 3}
               stroke={accentColor}
               strokeOpacity={0.75}
@@ -380,8 +381,8 @@ export function DurationRidgeChart({
               strokeDasharray="3 3"
             />
             <circle
-              cx={hoverX}
-              cy={hoverY}
+              cx={roundCoord(hoverX)}
+              cy={roundCoord(hoverY)}
               r={5}
               fill={accentColor}
               stroke="#0D0F12"
@@ -402,7 +403,7 @@ export function DurationRidgeChart({
           return (
             <text
               key={tick}
-              x={toX(tick)}
+              x={roundCoord(toX(tick))}
               y={BASE_Y + 17}
               textAnchor={anchor}
               fill={isNearHover ? '#F3F5F8' : '#7D8793'}

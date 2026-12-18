@@ -35,8 +35,12 @@ async function decide(
 
     // Only a pending review can be decided. Re-approving an approved review
     // would rewrite `approved_at` and jump it to the top of the public list.
-    const opinion = await client.query<{ id: string; version: number }>(
-      `select id, version from strain_opinions
+    const opinion = await client.query<{
+      id: string;
+      version: number;
+      strain_id: string;
+    }>(
+      `select id, version, strain_id from strain_opinions
         where id = $1 and status = 'pending' and deleted_at is null
         for update`,
       [opinionId]
@@ -48,6 +52,7 @@ async function decide(
     }
 
     const version = opinion.rows[0].version;
+    const strainId = opinion.rows[0].strain_id;
 
     await client.query(
       `update strain_opinions
@@ -56,6 +61,10 @@ async function decide(
         where id = $1`,
       [opinionId, outcome === 'approve' ? 'approved' : 'rejected']
     );
+
+    if (outcome === 'approve') {
+      await client.query('select refresh_strain_aggregates($1)', [strainId]);
+    }
 
     await client.query(
       `insert into moderation_decisions (

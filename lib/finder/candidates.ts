@@ -40,10 +40,11 @@ interface TraitRow {
 
 interface StrainRow {
   id: string;
-  legacy_id: string | null;
+  slug: string;
   name: string;
   breeder: string;
   breeder_code: string;
+  breeder_slug: string;
   seed_type: string | null;
   sativa_ratio: number | null;
   odor_level: string | null;
@@ -65,7 +66,8 @@ const num = (value: string | null) => (value === null ? null : Number(value));
  * results list shows.
  */
 export interface FinderCandidate extends StrainProfile {
-  legacyId: string;
+  breederSlug: string;
+  slug: string;
   name: string;
   breeder: string;
   breederCode: string;
@@ -76,21 +78,21 @@ export interface FinderCandidate extends StrainProfile {
 }
 
 const SELECT = `
-  select s.id, s.legacy_id, s.name,
-         b.name as breeder, b.code as breeder_code,
+  select s.id, s.slug, s.name,
+         b.name as breeder, b.code as breeder_code, b.slug as breeder_slug,
          s.seed_type, s.sativa_ratio, s.odor_level,
          s.ease_easy, s.ease_medium, s.ease_hard,
          s.duration_weeks, s.height_cm, s.yield_indoor_g_m2,
          s.yield_outdoor_g_plant, s.rating, s.popularity_views
     from strains s
     join breeders b on b.id = s.breeder_id
-   where s.legacy_id is not null
 `;
 
 function toCandidate(row: StrainRow, traits: Record<string, number>): FinderCandidate {
   return {
     id: row.id,
-    legacyId: row.legacy_id ?? row.id,
+    breederSlug: row.breeder_slug,
+    slug: row.slug,
     name: row.name,
     breeder: row.breeder,
     breederCode: row.breeder_code,
@@ -164,7 +166,8 @@ export async function loadScoringCandidate(
 export function toSummary(candidate: FinderCandidate): FinderStrainSummary {
   return {
     id: candidate.id,
-    legacyId: candidate.legacyId,
+    breederSlug: candidate.breederSlug,
+    slug: candidate.slug,
     name: candidate.name,
     breeder: candidate.breeder,
     breederCode: candidate.breederCode,
@@ -197,45 +200,47 @@ export async function searchStrains(
   const rows = trimmed
     ? await query<{
         id: string;
-        legacy_id: string | null;
+        slug: string;
+        breeder_slug: string;
         name: string;
         breeder: string;
         breeder_code: string;
         seed_type: string | null;
       }>(
-        `select s.id, s.legacy_id, s.name,
+        `select s.id, s.slug, b.slug as breeder_slug, s.name,
                 b.name as breeder, b.code as breeder_code, s.seed_type
            from strains s
            join breeders b on b.id = s.breeder_id
-          where s.legacy_id is not null
-            and s.name ilike '%' || $1 || '%'
+          where s.name ilike '%' || $1 || '%'
           order by
             case when s.name ilike $1 || '%' then 0 else 1 end,
-            s.popularity_views desc
+            s.popularity_views desc,
+            s.name asc
           limit $2`,
         [trimmed, limit]
       )
     : await query<{
         id: string;
-        legacy_id: string | null;
+        slug: string;
+        breeder_slug: string;
         name: string;
         breeder: string;
         breeder_code: string;
         seed_type: string | null;
       }>(
-        `select s.id, s.legacy_id, s.name,
+        `select s.id, s.slug, b.slug as breeder_slug, s.name,
                 b.name as breeder, b.code as breeder_code, s.seed_type
            from strains s
            join breeders b on b.id = s.breeder_id
-          where s.legacy_id is not null
-          order by s.popularity_views desc
+          order by s.popularity_views desc, s.name asc
           limit $1`,
         [limit]
       );
 
   return rows.map((row) => ({
     id: row.id,
-    legacyId: row.legacy_id ?? row.id,
+    breederSlug: row.breeder_slug,
+    slug: row.slug,
     name: row.name,
     breeder: row.breeder,
     breederCode: row.breeder_code,

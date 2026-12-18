@@ -1,8 +1,8 @@
 # StrainYard — Design Decisions
 
 **Status:** living document  
-**Last updated:** 2026-12-16  
-**Scope:** user data, opinions, rankings, moderation, outdoor climate tracking, and the finder's ranking rules.  
+**Last updated:** 2026-12-18  
+**Scope:** user data, opinions, rankings, moderation, outdoor climate tracking, the catalog source/import, and the finder's ranking rules.  
 This is a decision record, not an implementation manual. The schema is the executable source of truth; this file explains intent.
 
 For a plain-English version, see [`ux-overview.md`](ux-overview.md). For table-level detail, see [`data-model.md`](data-model.md).
@@ -46,6 +46,30 @@ For a plain-English version, see [`ux-overview.md`](ux-overview.md). For table-l
 
 **Why:** client-only storage cannot power server-rendered recommendations and is fragile under browser storage eviction. A profile cookie is durable and privacy-scoped.
 
+### 2.1 Social sign-in (Google and Apple)
+
+**Decided**
+
+- Google and Apple are the supported social providers. Both use OAuth 2.0
+  Authorization Code with PKCE, state, and nonce. Apple uses `form_post` and a
+  short-lived ES256 client-secret JWT.
+- Only minimal scopes are requested: verified email and basic profile (name is
+  used solely to propose a public handle). No contacts, posts, or friend lists.
+- Provider identities attach to the existing `users` row via `oauth_accounts`.
+  OAuth-created accounts can link across providers by verified email, but a
+  password account is not auto-linked until a signed-in linking flow exists:
+  registration has no email verification, so auto-linking by email could be
+  pre-hijacked.
+- Social sign-up has no handle field; a handle is derived from the provider
+  name or email local part, with a numeric suffix on collision. Email and real
+  name stay private and are never shown publicly.
+- An OAuth login follows the same guest-profile rules as password login:
+  a new account claims the anonymous profile, an existing account merges it.
+- Age gating remains a separate layer and is still required before launch.
+
+**Why:** matches where cannabis-adjacent products see real adoption while
+keeping the public identity pseudonymous and the data collected minimal.
+
 ---
 
 ## 3. Event model and retention
@@ -73,7 +97,10 @@ For a plain-English version, see [`ux-overview.md`](ux-overview.md). For table-l
 
 - One editable opinion per user per strain. Edits create a new content version and re-enter moderation.
 - `origin` is `user`, `legacy`, or `import`. Detailed source is retained in `source_ref` for audit, licensing, and takedowns.
-- Legacy and imported rows are normalized on insert (ratings, units, dates) and become normal dataset rows. A stored `weight` allows downweighting lower-quality sources.
+- Source-imported GrowDiaries harvests use `origin = 'legacy'`, `status = 'approved'`, `source_ref = diary_url`, and `source_author = grower`; they have no profile. Approved legacy and user opinions carry equal weight in catalog aggregates. Imported rows are updated/tombstoned in place by the importer, while `origin = 'user'` rows are never read or modified by the importer.
+- Legacy and imported rows are normalized on insert (ratings, units, dates) and become normal dataset rows.
+- Ratings are canonical on a 1–5 scale. A source 0–10 rating is stored as `rating = rating_raw / 2` (one decimal) with `rating_raw` preserved and `rating_scale = 10`, so the UI continues to render 1–5 stars and averages such as 4.6/5.
+- Catalog aggregates on `strains` and `strain_traits` are derived from approved opinions by one function, `refresh_strain_aggregates(strain_id)`. It runs when the importer finishes a delta for affected strains and when a review is approved; any later edit/takedown/restore path that changes the approved-opinion set must call it too.
 - `status` lifecycle: `draft → pending → approved | rejected`, with `hidden` as an administrative takedown. Author deletion uses `deleted_at`.
 - Reviews are public. There is no user-controlled private/public toggle.
 - Multi-valued traits (flavors, effects, side effects, reported uses) live in `opinion_traits`, keyed by canonical language-neutral IDs such as `flavor:mint`, `effect:relaxed`, `side_effect:anxiety`, `use:sleep`.
@@ -107,7 +134,7 @@ For a plain-English version, see [`ux-overview.md`](ux-overview.md). For table-l
 
 - Ranking runs on the server. The client asks `/api/finder/matches` whenever criteria or the reference change and receives one page of ranked rows; the catalog is never shipped to the browser.
 - The URL remains the shareable record of a run (`?flavor=citrus&ref=<uuid>`). The client keeps it in sync with `replaceState`, but local state is the source of truth for rendering.
-- Scoring loads the whole catalog into memory. That is correct at 46 strains and is the seam to move into SQL before the catalog reaches the thousands.
+- Scoring loads the whole catalog into memory. That is correct at the current catalog size (dozens of strains) and is the seam to move into SQL before the catalog reaches the thousands.
 
 **Why:** the mockup ranks on the client because it carries the catalog. At this size either works, but server ranking keeps the client light and lets opinion data enter scoring later without shipping it.
 
@@ -148,8 +175,8 @@ For a plain-English version, see [`ux-overview.md`](ux-overview.md). For table-l
 **Decided**
 
 - The catalog's single yield metric is **g/plant** (`yield_outdoor_g_plant`), used for indoor and outdoor grows alike. There is no indoor/outdoor follow-up and no g/m² ranking metric; the old `indoor`/`outdoor`/`either` URL values alias to "any".
-- Both yield and height differ systematically by seed type (catalog medians: 135 g/plant autoflower vs 950 photoperiod; 92 cm autoflower vs 110 cm photoperiod). They rank across types through a **parity factor** rather than a hard filter: each type's value is multiplied by `(benchmarkTypical / typeTypical)^SEED_TYPE_PARITY` with `SEED_TYPE_PARITY = 0.6`. Yield levels onto the photoperiod scale; height levels onto the autoflower (compact) scale.
-- The parity is deliberately partial: an outstanding autoflower can outrank a weak photoperiod, but the biggest photoperiods still lead yield. `0.6` and the type medians are calibrated against the 46-strain catalog and are expected to be retuned when it grows.
+- Both yield and height differ systematically by seed type (initial mockup medians: 135 g/plant autoflower vs 950 photoperiod; 92 cm autoflower vs 110 cm photoperiod). They rank across types through a **parity factor** rather than a hard filter: each type's value is multiplied by `(benchmarkTypical / typeTypical)^SEED_TYPE_PARITY` with `SEED_TYPE_PARITY = 0.6`. Yield levels onto the photoperiod scale; height levels onto the autoflower (compact) scale.
+- The parity is deliberately partial: an outstanding autoflower can outrank a weak photoperiod, but the biggest photoperiods still lead yield. `0.6` and the type medians were calibrated against the original 46-strain mockup catalog and are expected to be retuned as the source-grown catalog changes.
 - Charts show the catalog numbers as stored (g/plant, cm) and label them; only ranking and row highlights use the levelled values or type-relative ratios.
 - Old height URL values (`micro`/`tent`/`open`) alias to "any", like the old yield values.
 
@@ -255,6 +282,21 @@ For a plain-English version, see [`ux-overview.md`](ux-overview.md). For table-l
 - No third-party analytics pixels.
 - Age gating and jurisdiction-specific legal review are required before launch.
 - Cannabis preference and grow-location data are treated as potentially sensitive.
+
+---
+
+## 11. Catalog source and import
+
+**Decided**
+
+- The GrowDiaries source database is the sole source for `breeders`, `strains`, and legacy harvest rows. The mockup catalog seed script was removed; local `db:reset` leaves the catalog empty until the importer runs.
+- A strain is identified by its breeder and strain slugs: `(breeder_id, slug)` is unique and the public route is `/strain/<breeder-slug>/<strain-slug>`. The former mockup-only `legacy_id`, global strain slug uniqueness, and `genetics_type` columns were dropped. Breeder codes are generated by a target trigger from the breeder name when not supplied.
+- The importer lives in its own repository (`../strainyard-importer`) so source credentials and the scheduled batch process stay outside the Next.js app. Target schema/migrations remain owned by StrainYard; the importer depends on them.
+- Source selection reads `strain_analysis_readiness` in a single `REPEATABLE READ READ ONLY` transaction. Strains qualify at `analysis_ready` (at least five qualifying harvests under the source's active `qualify.*` settings; the active `criteria_version` is logged). Once a strain qualifies, **all** of its harvests are imported, not only qualifying ones.
+- The sync writes the delta in one target transaction with an advisory lock, upserts breeders/strains by natural key, maps source harvests to `origin = 'legacy'` opinions keyed by `(strain_id, source_ref)`, tombstones legacy opinions absent from the snapshot, and refreshes aggregates for affected strains. It never touches `origin = 'user'` opinions.
+- Local runs reach the VPS source DB through the scraper repo's SSH tunnel (port 5433) and run as a CLI (`npm run sync`, `--dry-run`) or via OS scheduling (`scripts/sync.sh`, launchd at local midnight). Production points `SOURCE_DATABASE_URL` at the source database directly and should use a dedicated SELECT-only role.
+
+**Why:** one database remains the catalog source of truth, source access is isolated from the web app, and equal-weight legacy/user opinions feed the same aggregates without the importer risking UGC.
 
 ---
 

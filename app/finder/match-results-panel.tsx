@@ -1,10 +1,12 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { useReducedMotion, motion } from 'motion/react';
 import type { Criterion } from '@/lib/finder/scoring';
 import type { FinderMatchRow, FinderStrainSummary } from '@/lib/finder/types';
 import { getRowHighlights } from '@/lib/finder/charts';
+import { strainPath } from '@/lib/strain-url';
 import {
   ComparisonChartStack,
   CHARTED_TRAITS,
@@ -146,6 +148,7 @@ export function MatchResultsPanel({
     criteria.map((c) => `${c.type}:${c.values.join(',')}`).join('|') +
     `|${reference?.id ?? ''}`;
 
+  const router = useRouter();
   const [expanded, setExpanded] = useState<{ key: string; id: string } | null>(
     null
   );
@@ -275,7 +278,7 @@ export function MatchResultsPanel({
         <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1.5">
           {matches.length > 0 && chartedTypes.length === 0 && (
             <span className="text-xs text-mist-500">
-              {loading ? 'Ranking…' : 'Click a row to inspect profile'}
+              {loading ? 'Ranking…' : 'Click a row to view its profile'}
             </span>
           )}
           {chartedTypes.length > 0 && (
@@ -386,7 +389,13 @@ export function MatchResultsPanel({
                 >
                   <button
                     type="button"
-                    onClick={() => selectRow(match.strainId, isExpanded)}
+                    onClick={() => {
+                      if (!hasChartedCriteria) {
+                        router.push(strainPath(match.breederSlug, match.slug));
+                        return;
+                      }
+                      selectRow(match.strainId, isExpanded);
+                    }}
                     aria-expanded={hasChartedCriteria ? isExpanded : undefined}
                     className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded text-left"
                   >
@@ -457,7 +466,7 @@ export function MatchResultsPanel({
                   </button>
 
                   <a
-                    href={`/strain/${match.legacyId}`}
+                    href={strainPath(match.breederSlug, match.slug)}
                     aria-label={`View full profile for ${match.name}`}
                     title="Full strain profile"
                     className="flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-lg text-mist-500 transition-colors hover:bg-white/[0.06] hover:text-mist-50"

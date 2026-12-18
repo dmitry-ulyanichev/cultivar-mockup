@@ -1,66 +1,97 @@
 'use client';
 
+import Link from 'next/link';
 import { useActionState } from 'react';
 import { loginAction, registerAction, type AuthFormState } from './actions';
 
 /**
- * Sign-in / register form.
+ * Sign-in / register forms.
  *
- * One component, two modes, because the fields are nearly identical and the
- * failure states are the same shape. `useActionState` gives progressive
- * enhancement for free: the form still submits without JS.
+ * Follows the mockup's auth gate layout: one card with segmented view switch
+ * at the top and focused fields below. Each mode keeps its own
+ * `useActionState` so switching routes cannot carry error state across.
  */
 
 const initial: AuthFormState = { error: null };
 
-export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
-  const action = mode === 'login' ? loginAction : registerAction;
-  const [state, formAction, pending] = useActionState(action, initial);
+const field =
+  'h-11 w-full rounded-lg border border-white/[0.12] bg-ink-950 px-3.5 text-sm text-mist-50 placeholder:text-mist-600 focus:border-leaf-400/80 focus:outline-none focus:ring-1 focus:ring-leaf-400/50';
 
-  const field =
-    'w-full rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-sm text-mist-100 placeholder:text-mist-600 focus:border-leaf-400/60 focus:outline-none';
+const label = 'text-xs font-medium text-mist-300';
+const hint = 'font-normal text-mist-600';
+
+export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
+  return mode === 'login' ? <LoginForm /> : <RegisterForm />;
+}
+
+function RegisterForm() {
+  const [state, formAction, pending] = useActionState(registerAction, initial);
 
   return (
-    <form action={formAction} className="flex max-w-sm flex-col gap-4">
-      <label className="flex flex-col gap-1.5 text-xs text-mist-400">
-        Email
+    <form action={formAction} className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="reg-handle" className={label}>
+          Nickname
+        </label>
         <input
+          id="reg-handle"
+          name="handle"
+          type="text"
+          required
+          autoComplete="username"
+          pattern="[A-Za-z0-9_-]{3,24}"
+          title="3–24 letters, numbers, underscores or hyphens"
+          placeholder="e.g. north_tent"
+          className={field}
+        />
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="reg-email" className={label}>
+          Email address
+        </label>
+        <input
+          id="reg-email"
           name="email"
           type="email"
           required
           autoComplete="email"
+          placeholder="you@example.com"
           className={field}
         />
-      </label>
+      </div>
 
-      {mode === 'register' && (
-        <label className="flex flex-col gap-1.5 text-xs text-mist-400">
-          Handle
-          <input
-            name="handle"
-            required
-            autoComplete="username"
-            pattern="[A-Za-z0-9_-]{3,24}"
-            title="3–24 letters, numbers, underscores or hyphens"
-            className={field}
-          />
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="reg-pass" className={label}>
+          Password <span className={hint}>(8+ characters)</span>
         </label>
-      )}
-
-      <label className="flex flex-col gap-1.5 text-xs text-mist-400">
-        Password
         <input
+          id="reg-pass"
           name="password"
           type="password"
           required
-          minLength={mode === 'register' ? 8 : undefined}
-          autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+          minLength={8}
+          autoComplete="new-password"
+          placeholder="Create a strong password"
           className={field}
         />
+      </div>
+
+      <label className="flex cursor-pointer items-start gap-2.5 pt-1 text-xs leading-relaxed text-mist-400">
+        <input
+          type="checkbox"
+          required
+          className="mt-0.5 rounded border-white/25 bg-ink-950 text-leaf-400 focus:ring-leaf-400"
+        />
+        <span>
+          I confirm that the reviews and grow data I share reflect my personal
+          experience and understand that submissions are screened before
+          publication.
+        </span>
       </label>
 
       {state.error && (
-        <p role="alert" className="text-sm text-red-400">
+        <p role="alert" className="text-xs text-rose-300">
           {state.error}
         </p>
       )}
@@ -68,13 +99,61 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
       <button
         type="submit"
         disabled={pending}
-        className="rounded-lg bg-leaf-400 px-4 py-2.5 text-sm font-semibold text-ink-950 transition-colors hover:bg-leaf-300 disabled:opacity-60"
+        className="min-h-[44px] w-full rounded-lg bg-leaf-400 px-4 py-2.5 text-sm font-semibold text-ink-950 transition-colors hover:bg-leaf-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-leaf-300 disabled:opacity-60"
       >
-        {pending
-          ? 'Working…'
-          : mode === 'login'
-            ? 'Sign in'
-            : 'Create account'}
+        {pending ? 'Creating account…' : 'Create account'}
+      </button>
+    </form>
+  );
+}
+
+function LoginForm() {
+  const [state, formAction, pending] = useActionState(loginAction, initial);
+
+  return (
+    <form action={formAction} className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="signin-email" className={label}>
+          Email address
+        </label>
+        <input
+          id="signin-email"
+          name="email"
+          type="email"
+          required
+          autoComplete="email"
+          placeholder="you@example.com"
+          className={field}
+        />
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="signin-pass" className={label}>
+          Password
+        </label>
+        <input
+          id="signin-pass"
+          name="password"
+          type="password"
+          required
+          autoComplete="current-password"
+          placeholder="Your password"
+          className={field}
+        />
+      </div>
+
+      {state.error && (
+        <p role="alert" className="text-xs text-rose-300">
+          {state.error}
+        </p>
+      )}
+
+      <button
+        type="submit"
+        disabled={pending}
+        className="min-h-[44px] w-full rounded-lg bg-leaf-400 px-4 py-2.5 text-sm font-semibold text-ink-950 transition-colors hover:bg-leaf-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-leaf-300 disabled:opacity-60"
+      >
+        {pending ? 'Signing in…' : 'Sign in'}
       </button>
     </form>
   );
