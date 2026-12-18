@@ -2,17 +2,18 @@
 
 import { useId, useMemo, useRef, useState } from 'react';
 import { getMetricScale, proportionalSpread } from '@/lib/finder/grow';
-import { roundCoord } from '@/lib/finder/charts';
+import { roundCoord, sampleQuantile } from '@/lib/finder/charts';
 
 /**
  * Yield / height ridge, the finder's port of the mockup's `DensityRangeBar`
  * used by the grow-metric charts.
  *
- * The catalog stores one g/plant and one height per strain rather than a
- * distribution, so the ridge is synthesized around that value — the same
- * approach as the duration and balance ridges. Hover text is therefore
- * density-based ("Typical range", "Less common") and never claims a share of
- * grower reports the catalog does not have.
+ * When approved opinions include individual measurements, the ridge is drawn
+ * from those samples with the mockup's bandwidth so clusters and small local
+ * peaks show through. Strains without measurements fall back to a synthetic
+ * spread around the catalog value. Hover text stays density-based ("Typical
+ * range", "Less common") and never claims a share of reports that is not
+ * present.
  *
  * Duration has its own component because weeks have fixed natural steps. These
  * two metrics share one because their axes are both continuous quantities whose
@@ -37,6 +38,7 @@ function formatMetric(value: number, decimals = 0): string {
 
 export function GrowMetricRidgeChart({
   value,
+  samples,
   unit,
   label,
   accentColor,
@@ -46,6 +48,8 @@ export function GrowMetricRidgeChart({
 }: {
   /** Catalog value in the metric's own unit. */
   value: number | null;
+  /** Approved grower measurements in the metric's own unit. */
+  samples?: number[];
   /** "g/plant" or "cm". */
   unit: string;
   /** Accessible name for the metric; the section heading carries the visible title. */
@@ -59,10 +63,25 @@ export function GrowMetricRidgeChart({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [hoverValue, setHoverValue] = useState<number | null>(null);
 
-  const spread = useMemo(
-    () => (value === null ? null : proportionalSpread(value)),
-    [value]
-  );
+  const spread = useMemo(() => {
+    if (value === null) return null;
+    const cleanSamples = (samples ?? []).filter((sample) =>
+      Number.isFinite(sample)
+    );
+    if (cleanSamples.length >= 2) {
+      const span = Math.max(0.001, scale.max - scale.min);
+      return {
+        points: cleanSamples.map((sample) => ({ value: sample, weight: 1 })),
+        typicalLow: sampleQuantile(cleanSamples, 0.25),
+        typicalHigh: sampleQuantile(cleanSamples, 0.75),
+        bandwidth:
+          unit === 'cm'
+            ? Math.max(8, span * 0.058)
+            : Math.max(10, span * 0.072),
+      };
+    }
+    return proportionalSpread(value);
+  }, [value, samples, unit, scale.min, scale.max]);
 
   const span = Math.max(0.001, scale.max - scale.min);
 
@@ -140,7 +159,7 @@ export function GrowMetricRidgeChart({
     if (inTypical) return 'Typical';
     const density = densityAt(hoverValue);
     if (density >= 0.78) return 'Peak likelihood';
-    return density >= 0.22 ? 'Less common' : 'Rare outcome';
+    return density >= 0.22 ? 'Less common' : 'Rarely reported';
   })();
 
   /**

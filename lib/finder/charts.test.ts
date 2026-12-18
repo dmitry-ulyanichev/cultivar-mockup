@@ -6,6 +6,7 @@ import {
   getEffectShares,
   normalizeEase,
   normalizeOdor,
+  sampleQuantile,
 } from './charts';
 
 const flavors = (obj: Record<string, number>) =>
@@ -48,6 +49,13 @@ test('percentages sum to 100', () => {
     items.reduce((sum, item) => sum + item.percent, 0),
     100
   );
+});
+
+test('sample quantile interpolates like percentile_cont', () => {
+  assert.equal(sampleQuantile([10, 20, 30, 40], 0.5), 25);
+  assert.equal(sampleQuantile([10, 20, 30, 40], 0.25), 17.5);
+  assert.equal(sampleQuantile([42], 0.75), 42);
+  assert.equal(sampleQuantile([], 0.5), 0);
 });
 
 test('effect shares are measured against every reported effect', () => {

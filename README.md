@@ -37,19 +37,34 @@ tables and aggregate logic it writes to.
   catalog is never shipped to the browser: the page serves the first page of
   matches from URL state, and `/api/finder/matches` answers every later change.
 - **Match comparison.** Any result row expands into side-by-side charts for the
-  traits that were chosen — flavor, effects, balance, ease, and speed — with the
-  match on the left and the reference strain on the right.
-- **Strain pages.** `/strain/[breederSlug]/[strainSlug]` is prerendered per strain and records
-  views and dwell from the browser.
+  traits that were chosen — flavor, effects, balance, yield, duration, height,
+  odor, and ease — with the match on the left and the reference strain on the
+  right. A chart-by-chart tile view compares all visible matches for one chosen
+  trait at a time.
+- **Strain pages.** `/strain/[breederSlug]/[strainSlug]` is prerendered per
+  strain and records views and dwell from the browser. Each profile includes the
+  identity header, media gallery, flavor and effects charts, sativa/indica
+  balance, cultivation charts, reviews, and a "Strains Similar to …" section.
+  The similar-strain section mirrors the finder's list/chart-by-chart switcher,
+  comparing five similar strains against the profile strain (six cards total).
+- **Opinion-backed charts.** The catalog keeps scalar summaries for ranking, but
+  the profile and finder ridge charts read the individual approved opinion
+  measurements at request time: perceived balance, duration, yield, and height.
+  Balances use a Huber-weighted consensus to reduce outlier skew; Yield per Plant
+  Indoors uses only indoor opinions, and Plant Height Indoors excludes outdoor
+  opinions.
 - **Source-backed catalog.** Qualifying source strains (at least five qualifying
   harvests) and all of their harvests are imported as `origin = 'legacy'`
   opinions by `../strainyard-importer`; imported and approved user opinions
   share the same weight. Catalog aggregates (`strains` columns and
   `strain_traits`) are refreshed by `refresh_strain_aggregates(strain_id)` when a
-  sync changes a strain or a user review is approved.
+  sync changes a strain or a user review is approved. The aggregate height is
+  indoor-only (migration `0010`).
 - **Accounts and reviews.** Registration, sign-in (email/password or Google and
   Apple OAuth), review submission, and human moderation (see
-  `docs/decisions.md`).
+  `docs/decisions.md`). Imported legacy rows feed catalog aggregates and charts
+  but are not shown in the public reviews list; only approved member reviews are
+  displayed there.
 
 The home page is the finder itself. A first-time visitor has no history, so
 showing recommendations would be pretending to know them.
@@ -125,7 +140,8 @@ production build has no such restriction.
   `source_author = grower`. User reviews use `origin = 'user'`. The importer
   reads and writes only `origin = 'legacy'` rows and never touches user data.
   Ratings are stored on a 1–5 scale (`rating = rating_raw / 2` when
-  `rating_scale = 10`).
+  `rating_scale = 10`). Public community reviews return only approved
+  `origin = 'user'` rows; legacy rows remain inputs to aggregates and charts.
 
 ## Conventions
 

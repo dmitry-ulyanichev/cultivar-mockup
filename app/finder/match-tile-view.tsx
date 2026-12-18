@@ -32,6 +32,10 @@ interface Props {
   matches: FinderMatchRow[];
   reference: FinderStrainSummary | null;
   criteria: Criterion[];
+  /** Reference tile role label; finder defaults to "Your pick". */
+  referenceLabel?: string;
+  /** Prefix for match tiles; finder defaults to "Match". */
+  matchLabel?: string;
 }
 
 function ArrowUpRightIcon({ className = '' }: { className?: string }) {
@@ -51,7 +55,14 @@ function ArrowUpRightIcon({ className = '' }: { className?: string }) {
   );
 }
 
-export function MatchTileView({ trait, matches, reference, criteria }: Props) {
+export function MatchTileView({
+  trait,
+  matches,
+  reference,
+  criteria,
+  referenceLabel = 'Your pick',
+  matchLabel = 'Match',
+}: Props) {
   const [hoveredFlavor, setHoveredFlavor] = useState<string | null>(null);
 
   useEffect(() => {
@@ -70,10 +81,16 @@ export function MatchTileView({ trait, matches, reference, criteria }: Props) {
     strains.map((strain) => strain.traits ?? {})
   );
   const yieldScale: RidgeScale = metricScaleFor(
-    strains.map((strain) => strain.yieldGPlant)
+    strains.flatMap((strain) => [
+      strain.yieldGPlant,
+      ...(strain.distributions?.yieldGPlant ?? []),
+    ])
   );
   const heightScale: RidgeScale = metricScaleFor(
-    strains.map((strain) => strain.heightCm)
+    strains.flatMap((strain) => [
+      strain.heightCm,
+      ...(strain.distributions?.heightCm ?? []),
+    ])
   );
 
   // Autoflower and photoperiod weeks are different clocks, so share a duration
@@ -87,7 +104,10 @@ export function MatchTileView({ trait, matches, reference, criteria }: Props) {
         durationScaleFor(
           strains
             .filter((item) => (item.seedType ?? '__unknown__') === key)
-            .map((item) => item.durationWeeks)
+            .flatMap((item) => [
+              item.durationWeeks,
+              ...(item.distributions?.durationWeeks ?? []),
+            ])
         )
       );
     }
@@ -223,8 +243,8 @@ export function MatchTileView({ trait, matches, reference, criteria }: Props) {
       <div className="grid grid-cols-2 gap-2.5 p-4 sm:gap-3.5 sm:p-5">
         {tiles.map((tile) => {
           const roleLabel = tile.isReference
-            ? 'Your pick'
-            : `Match (${tile.matchPercent}%)`;
+            ? referenceLabel
+            : `${matchLabel} (${tile.matchPercent}%)`;
 
           return (
             <article

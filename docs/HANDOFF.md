@@ -96,12 +96,13 @@ advertises. Opening `127.0.0.1` previously broke hydration silently.
   `yield_g_per_m2`; `effects_positive` → `effect:*` liked, `taste` →
   `flavor:*` liked, `effects_negative` → `side_effect:*` disliked. Source
   reviews are not imported yet.
-- **Aggregates:** `refresh_strain_aggregates(strain_id)` (migration 0009) is the
-  one implementation deriving `strains` catalog columns and `strain_traits`
-  from approved legacy + user opinions with equal weight. It is called by the
-  importer for affected strains and by `lib/review-moderation.ts` on approval.
-  Any future approved-review edit, hide, restore, or deletion path must call it
-  too.
+- **Aggregates:** `refresh_strain_aggregates(strain_id)` (initially migration
+  0009, updated by migration `0010_indoor_height.sql`) is the one implementation
+  deriving `strains` catalog columns and `strain_traits` from approved legacy +
+  user opinions with equal weight. `height_cm` excludes outdoor opinions so it
+  matches the Plant Height Indoors chart. It is called by the importer for
+  affected strains and by `lib/review-moderation.ts` on approval. Any future
+  approved-review edit, hide, restore, or deletion path must call it too.
 - **Not populated yet:** `strains.short_note`, `tags`, `popularity_views`, and
   `trending_score` remain mockup-era schema fields with defaults/empty values;
   the importer does not fill them.
@@ -125,20 +126,38 @@ The module most likely to be worked on next, so its shape is worth stating preci
   photoperiod's is flowering only. Cross-type speed comparisons go through
   `weeksToHarvest` (+4-week veg floor). Charts keep each type's own metric and
   share an axis only within one metric.
-- **Charts** live in `app/finder/charts/`: flavor pies, effects radar, balance
-  ridge, ease stacked bar, duration ridge, grow-metric ridge (yield g/plant,
-  height cm), odor stacked bar. Each ports the corresponding mockup component,
-  reduced to the data the catalog holds and labelled accordingly. Charts render
-  in fixed groups (flavor/effects; balance/yield/duration/height; odor/ease),
-  side by side without a reference and stacked per group with one.
+- **Charts** live in `app/finder/charts/` and are shared by the finder and the
+  profile page: flavor pies, effects radar, balance ridge, ease stacked bar,
+  duration ridge, grow-metric ridges (Yield per Plant Indoors, Plant Height
+  Indoors), and odor stacked bar. Charts render in fixed groups (flavor/effects;
+  balance/yield/duration/height; odor/ease), side by side without a reference
+  and stacked per group with one. Ridge charts draw their distributions from
+  individual approved opinions via `lib/strain-distributions.ts`, falling back
+  to the mockup-style synthetic spread only when there are too few samples;
+  balance uses the Huber-weighted consensus in `lib/finder/balance.ts`. Flavor
+  pies fold notes below 3% into `Other` when two or more exist, keep `Other` out
+  of the legend, and list its breakdown below the pie; the flavor label bar is
+  sticky in the chart-by-chart comparison view.
+- **Indoor grow charts.** Yield per Plant Indoors uses only approved
+  `environment = 'indoor'` opinions for its samples and summary. Plant Height
+  Indoors excludes `environment = 'outdoor'` opinions for its samples and
+  summary, and `strains.height_cm` follows the same rule. The profile header
+  derives whole-number yield and height quick facts from those filtered samples.
 - **One question at a time.** A pill commits directly or opens a short
   follow-up. A follow-up is skipped when its answer is already known.
-- **Yield and height are levelled across seed types.** Both are stored in one
-  unit (`yield_outdoor_g_plant` as the catalog's g/plant metric, `height_cm`),
-  so charts share an axis; ranking and highlights apply the parity factor in
+- **Yield and height are levelled across seed types.** The catalog's yield
+  metric (`yield_outdoor_g_plant`) is still the all-approved g/plant median used
+  for ranking, while the chart summary is indoor-only; `height_cm` is the indoor
+  height median. Ranking and highlights apply the parity factor in
   `lib/finder/grow.ts` (see `docs/decisions.md` §5.5). The parity constants were
   calibrated against the original 46-strain mockup and need retuning as the
   imported catalog grows.
+- **Balance labels and similar strains.** The profile header, Similar Strains
+  rows, and finder Ranked Matches rows show the plain-language balance label
+  (`Indica-dominant`, `Sativa-dominant`, or `Balanced hybrid`) derived from the
+  Huber-adjusted sativa ratio, not the star rating. The similar-strains list
+  shows five strains (six cards when compared with the profile strain) and has
+  the same list/chart-by-chart switcher as Ranked Matches.
 
 ## Naming
 
@@ -154,17 +173,17 @@ longer supplies catalog data. Two deliberate divergences exist and are not bugs:
 
 - The mockup ranks on the client; this app ranks on the server (see
   `docs/decisions.md` §5.1).
-- The mockup draws distribution ridges from per-vote data; the catalog stores
-  one computed summary value per strain, so the ridges here are synthesized
-  around it and their hover text says so.
+- The mockup draws distribution ridges from per-strain precomputed ranges; this
+  app derives them from individual approved opinions at read time, applying the
+  indoor-only filters for yield and height and the Huber consensus for balance.
 
 Port the remaining screens to the mockup design against real imported data
 rather than doing a single big-bang styling pass.
 
 ## Next increments
 
-1. **Finish the catalog surface and review UX** — remaining account/strain screens
-   ported to the mockup; source reviews import is still deferred.
+1. **Finish the remaining account screens and review UX** — remaining account
+   screens ported to the mockup; source reviews import is still deferred.
 2. **Approved-review lifecycle** — edits, takedowns/restores, and deletions that
    keep `refresh_strain_aggregates` in sync.
 3. **Personalization** — the affinity projections are written but not read back.

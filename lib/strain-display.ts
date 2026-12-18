@@ -27,6 +27,19 @@ export function getBalanceLabel(input: {
   return 'Indica-dominant';
 }
 
+const REVIEW_COUNT_TIERS = [500, 100, 50, 20, 10, 5] as const;
+
+/**
+ * Headline review tier: floors to the catalog's marketing bands rather than
+ * showing a raw count that shifts with every moderation decision.
+ */
+export function formatReviewCountLabel(count: number): string | null {
+  if (!Number.isFinite(count) || count <= 0) return null;
+  const tier = REVIEW_COUNT_TIERS.find((threshold) => count >= threshold);
+  if (tier) return `${tier}+ reviews`;
+  return `${Math.floor(count)} ${count === 1 ? 'review' : 'reviews'}`;
+}
+
 export type OdorSummaryLabel = 'Mild' | 'Average' | 'Strong';
 
 /** Catalog odor level in the profile's three-word grow-room scale. */

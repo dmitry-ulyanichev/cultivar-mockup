@@ -82,7 +82,12 @@ export function TraitTileChart({
       );
 
     case 'balance':
-      return <BalanceRidgeChart sativaRatio={strain.sativaRatio ?? 50} />;
+      return (
+        <BalanceRidgeChart
+          sativaRatio={strain.sativaRatio ?? 50}
+          samples={strain.distributions?.sativaPercent}
+        />
+      );
 
     case 'ease':
       return <EaseStackedBar ease={strain.ease ?? null} />;
@@ -91,6 +96,7 @@ export function TraitTileChart({
       return (
         <DurationRidgeChart
           durationWeeks={strain.durationWeeks}
+          samples={strain.distributions?.durationWeeks}
           measure={durationMeasure(strain.seedType)}
           accentColor={accentColor}
           scale={durationScale}
@@ -101,8 +107,9 @@ export function TraitTileChart({
       return (
         <GrowMetricRidgeChart
           value={strain.yieldGPlant}
+          samples={strain.distributions?.yieldGPlant}
           unit="g/plant"
-          label="Yield per plant"
+          label="Yield per Plant Indoors"
           accentColor={accentColor}
           scale={yieldScale}
           higherIsBetter
@@ -113,8 +120,9 @@ export function TraitTileChart({
       return (
         <GrowMetricRidgeChart
           value={strain.heightCm}
+          samples={strain.distributions?.heightCm}
           unit="cm"
-          label="Plant height"
+          label="Plant Height Indoors"
           accentColor={accentColor}
           scale={heightScale}
           higherIsBetter={false}

@@ -4,9 +4,11 @@ import { query } from '@/lib/db';
 /**
  * Public reads for reviews.
  *
- * Only `approved` opinions are ever returned. A pending review is visible to its
- * author through the form's own state, not through this module, so there is no
- * path here that leaks an unmoderated opinion.
+ * Only `approved`, member-authored opinions are returned. Imported legacy rows
+ * feed catalog aggregates and charts, but are not shown as community reviews.
+ * A pending review is visible to its author through the form's own state, not
+ * through this module, so there is no path here that leaks an unmoderated
+ * opinion.
  */
 
 export interface PublicReviewMedia {
@@ -30,6 +32,7 @@ export interface PublicReview {
   media: PublicReviewMedia[];
 }
 
+/** All approved opinions, imported included, used for the profile review tier. */
 export async function getApprovedReviewCount(
   strainId: string
 ): Promise<number> {
@@ -37,6 +40,22 @@ export async function getApprovedReviewCount(
     `select count(*)::text as count
        from strain_opinions
       where strain_id = $1
+        and status = 'approved'
+        and deleted_at is null`,
+    [strainId]
+  );
+  return Number(rows[0]?.count ?? 0);
+}
+
+/** Approved member reviews only, matching what the reviews section displays. */
+export async function getApprovedMemberReviewCount(
+  strainId: string
+): Promise<number> {
+  const rows = await query<{ count: string }>(
+    `select count(*)::text as count
+       from strain_opinions
+      where strain_id = $1
+        and origin = 'user'
         and status = 'approved'
         and deleted_at is null`,
     [strainId]
@@ -57,10 +76,10 @@ export async function getApprovedReviews(
     created_at: Date;
     liked_traits: string[] | null;
   }>(
-    // Imported legacy rows have no profile; their author is kept in
-    // source_author so they render alongside member reviews.
+    // Only member-authored reviews are shown publicly. Imported legacy rows
+    // still contribute to catalog aggregates and chart distributions.
     `select o.id,
-            coalesce(u.handle, o.source_author, 'Grower') as handle,
+            coalesce(u.handle, 'Grower') as handle,
             o.rating, o.sativa_perceived_pct, o.body, o.created_at,
             array_remove(array_agg(t.trait_key) filter (where t.sentiment = 'liked'), null) as liked_traits
        from strain_opinions o
@@ -68,6 +87,7 @@ export async function getApprovedReviews(
        left join users u on u.id = p.user_id
        left join opinion_traits t on t.opinion_id = o.id
       where o.strain_id = $1
+        and o.origin = 'user'
         and o.status = 'approved'
         and o.deleted_at is null
       group by o.id, u.handle

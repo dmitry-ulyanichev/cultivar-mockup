@@ -80,6 +80,21 @@ export function roundCoord(value: number, decimals = 2): number {
   return Math.round(value * factor) / factor;
 }
 
+/** Interpolated quantile over raw samples, matching SQL percentile_cont. */
+export function sampleQuantile(values: number[], fraction: number): number {
+  const sorted = values
+    .filter((value) => Number.isFinite(value))
+    .sort((a, b) => a - b);
+  if (sorted.length === 0) return 0;
+  if (sorted.length === 1) return sorted[0];
+
+  const position = (sorted.length - 1) * Math.max(0, Math.min(1, fraction));
+  const low = Math.floor(position);
+  const high = Math.ceil(position);
+  if (low === high) return sorted[low];
+  return sorted[low] + (sorted[high] - sorted[low]) * (position - low);
+}
+
 const sumFamily = (traits: Record<string, number>, family: string) =>
   Object.entries(traits).reduce(
     (sum, [key, weight]) =>

@@ -19,6 +19,23 @@ export interface OdorBreakdown {
   stronger: number;
 }
 
+/**
+ * Raw approved grower measurements behind a strain's ridge charts.
+ *
+ * The catalog keeps one summary value per trait for scoring, but the ridge
+ * charts should show the real distribution when opinions carry individual
+ * measurements: repeated values cluster into peaks and outliers leave smaller
+ * bumps, instead of a single synthetic bell curve around the summary.
+ */
+export interface StrainDistributions {
+  /** Perceived sativa share (0–100) from approved opinions. */
+  sativaPercent: number[];
+  /** Weeks on the strain's own clock: seed-to-harvest or flowering. */
+  durationWeeks: number[];
+  yieldGPlant: number[];
+  heightCm: number[];
+}
+
 export interface FinderStrainSummary {
   id: string;
   breederSlug: string;
@@ -27,7 +44,7 @@ export interface FinderStrainSummary {
   breeder: string;
   breederCode: string;
   seedType: string | null;
-  /** Sativa share, 0–100. The balance chart and balance highlights read this. */
+  /** Sativa share, 0–100. Huber-adjusted consensus from approved opinions. */
   sativaRatio: number | null;
   /**
    * Catalog duration in weeks. Its meaning depends on `seedType`: seed-to-
@@ -36,12 +53,11 @@ export interface FinderStrainSummary {
    */
   durationWeeks: number | null;
   /**
-   * Yield in grams per plant, the one yield metric the catalog uses for indoor
-   * and outdoor grows alike. Charts show it directly; ranking levels it across
-   * seed types through `levelYieldGPlant`.
+   * Yield in grams per plant indoors, the metric the profile chart shows;
+   * ranking levels it across seed types through `levelYieldGPlant`.
    */
   yieldGPlant: number | null;
-  /** Plant height in centimetres, from seed to harvest. */
+  /** Plant height indoors in centimetres, from seed to harvest. */
   heightCm: number | null;
   /**
    * Catalog odor level during early flower: "low", "medium" or "high".
@@ -61,6 +77,12 @@ export interface FinderStrainSummary {
    * `traits`: suggestions are a name and a breeder, not a profile.
    */
   ease?: EaseBreakdown | null;
+  /**
+   * Approved individual measurements behind the ridge charts. Optional so
+   * search suggestions remain lightweight; matches and resolved references
+   * carry it.
+   */
+  distributions?: StrainDistributions;
 }
 
 export interface FinderMatchRow extends FinderStrainSummary {

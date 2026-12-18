@@ -9,17 +9,21 @@ import {
   spectrumColor,
 } from './balance-spectrum';
 import { roundCoord } from '@/lib/finder/charts';
+import {
+  computeHuberConsensus,
+  sativaSamplesToVotes,
+} from '@/lib/finder/balance';
 
 /**
  * Sativa–indica balance ridge for the match comparison, following the mockup's
  * profile chart and its grow-metric ridges: a distribution ridge, a typical
  * range, an average pin with a value pill, an axis, and a typical summary.
  *
- * The mockup draws a consensus ridge from smoke-report votes and, for catalog
- * strains without votes, a synthetic spread around the curated ratio. The finder
- * only has the curated ratio, so this uses that same synthetic spread — there is
- * no vote history to plot. Hover detail is therefore density-based ("Typical
- * range", "Less common"), never a share of a consensus that does not exist.
+ * When approved opinions carry perceived-balance ratings, the ridge is drawn
+ * from those votes (bandwidth matching the mockup). Strains without empirical
+ * votes fall back to the mockup's synthetic spread around the curated ratio.
+ * Hover detail is density-based ("Typical range", "Less common"), never a
+ * phantom share of consensus when no votes exist.
  *
  * Axis direction matches the profile page: 100% sativa on the left, 100%
  * indica on the right.
@@ -79,34 +83,70 @@ function weightedPercentile(
 function typicalRangeLabel(lowIndica: number, highIndica: number): string {
   const lo = Math.round(lowIndica);
   const hi = Math.round(highIndica);
-  if (lo >= 55) return `${lo}–${hi}% Indica`;
-  if (hi <= 45) return `${100 - hi}–${100 - lo}% Sativa`;
-  return `${balanceLabel(100 - lo)} to ${balanceLabel(100 - hi)}`;
+  if (lo >= 55) {
+    return lo === hi ? `${lo}% Indica` : `${lo}–${hi}% Indica`;
+  }
+  if (hi <= 45) {
+    const sativaLo = 100 - hi;
+    const sativaHi = 100 - lo;
+    return sativaLo === sativaHi
+      ? `${sativaLo}% Sativa`
+      : `${sativaLo}–${sativaHi}% Sativa`;
+  }
+  const lowLabel = balanceLabel(100 - lo);
+  const highLabel = balanceLabel(100 - hi);
+  return lowLabel === highLabel ? lowLabel : `${lowLabel} to ${highLabel}`;
 }
 
-function buildSpread(sativaRatio: number) {
-  const indicaCenter = Math.max(5, Math.min(95, 100 - sativaRatio));
+function buildBalanceModel(sativaRatio: number, samples?: number[]) {
+  const cleanSamples = (samples ?? []).filter((value) =>
+    Number.isFinite(value)
+  );
 
+  if (cleanSamples.length > 0) {
+    const stats = computeHuberConsensus(sativaSamplesToVotes(cleanSamples));
+    return {
+      sativa: 100 - Math.round(stats.huberMean),
+      spread: {
+        points: stats.weightedVotes.map((vote) => ({
+          value: vote.indicaPercent,
+          weight: vote.count * vote.weight,
+        })),
+        totalWeight: stats.totalWeighted,
+        typicalLow: stats.typicalLow,
+        typicalHigh: stats.typicalHigh,
+      },
+    };
+  }
+
+  const sativa = Math.max(0, Math.min(100, sativaRatio));
+  const indicaCenter = Math.max(5, Math.min(95, 100 - sativa));
   const points = SPREAD_OFFSETS.map(({ offset, weight }) => ({
     value: Math.max(0, Math.min(100, indicaCenter + offset)),
     weight,
   }));
 
   return {
-    points,
-    totalWeight: points.reduce((sum, point) => sum + point.weight, 0),
-    typicalLow: weightedPercentile(points, 0.25),
-    typicalHigh: weightedPercentile(points, 0.75),
+    sativa,
+    spread: {
+      points,
+      totalWeight: points.reduce((sum, point) => sum + point.weight, 0),
+      typicalLow: weightedPercentile(points, 0.25),
+      typicalHigh: weightedPercentile(points, 0.75),
+    },
   };
 }
 
 export function BalanceRidgeChart({
   sativaRatio,
+  samples,
   className = '',
   wide = false,
 }: {
   /** Percentage of sativa, 0–100. */
   sativaRatio: number;
+  /** Approved perceived-sativa votes (0–100) that shape the ridge. */
+  samples?: number[];
   className?: string;
   /** Profile layout: a wider viewBox that fills a full-width card. */
   wide?: boolean;
@@ -118,11 +158,15 @@ export function BalanceRidgeChart({
   const viewW = wide ? WIDE_VIEW_W : VIEW_W;
   const plotW = viewW - PAD_X * 2;
 
-  const sativa = Math.max(0, Math.min(100, sativaRatio));
+  const model = useMemo(
+    () => buildBalanceModel(sativaRatio, samples),
+    [sativaRatio, samples]
+  );
+  const sativa = Math.max(0, Math.min(100, model.sativa));
   const indica = 100 - sativa;
   const markerColor = spectrumColor(sativa);
 
-  const spread = useMemo(() => buildSpread(sativa), [sativa]);
+  const spread = model.spread;
 
   const { areaPath, strokePath, densityAt } = useMemo(() => {
     const evalDensity = (x: number) => {
@@ -200,7 +244,7 @@ export function BalanceRidgeChart({
     }
     const density = densityAt(hoverIndica);
     if (density >= 0.78) return 'Peak likelihood';
-    return density >= 0.22 ? 'Less common' : 'Rare outcome';
+    return density >= 0.22 ? 'Less common' : 'Rarely reported';
   })();
 
   const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>) => {

@@ -1,7 +1,17 @@
 import 'server-only';
 import { query } from '@/lib/db';
+import {
+  getAllStrainDistributions,
+  getStrainDistributions,
+} from '@/lib/strain-distributions';
+import { getEffectiveSativaRatio } from './balance';
+import { sampleQuantile } from './charts';
 import type { StrainProfile } from './scoring';
-import type { EaseBreakdown, FinderStrainSummary } from './types';
+import type {
+  EaseBreakdown,
+  FinderStrainSummary,
+  StrainDistributions,
+} from './types';
 
 /** Rounds a share and keeps the three parts summing to exactly 100. */
 function toEaseBreakdown(
@@ -75,6 +85,8 @@ export interface FinderCandidate extends StrainProfile {
   popularityViews: number;
   /** Grower-reported ease split, when the catalog has all three shares. */
   ease: EaseBreakdown | null;
+  /** Individual approved measurements behind the ridge charts. */
+  distributions: StrainDistributions;
 }
 
 const SELECT = `
@@ -88,7 +100,15 @@ const SELECT = `
     join breeders b on b.id = s.breeder_id
 `;
 
-function toCandidate(row: StrainRow, traits: Record<string, number>): FinderCandidate {
+function toCandidate(
+  row: StrainRow,
+  traits: Record<string, number>,
+  distributions: StrainDistributions
+): FinderCandidate {
+  const indoorHeightCm =
+    distributions.heightCm.length > 0
+      ? Number(sampleQuantile(distributions.heightCm, 0.5).toFixed(1))
+      : num(row.height_cm);
   return {
     id: row.id,
     breederSlug: row.breeder_slug,
@@ -99,12 +119,15 @@ function toCandidate(row: StrainRow, traits: Record<string, number>): FinderCand
     rating: num(row.rating),
     popularityViews: row.popularity_views,
     seedType: row.seed_type,
-    sativaRatio: row.sativa_ratio,
+    sativaRatio: getEffectiveSativaRatio(
+      row.sativa_ratio,
+      distributions.sativaPercent
+    ),
     odorLevel: row.odor_level,
     easeEasy: num(row.ease_easy),
     easeHard: num(row.ease_hard),
     durationWeeks: num(row.duration_weeks),
-    heightCm: num(row.height_cm),
+    heightCm: indoorHeightCm,
     yieldIndoorGm2: num(row.yield_indoor_g_m2),
     yieldOutdoorGPlant: num(row.yield_outdoor_g_plant),
     traits,
@@ -113,6 +136,7 @@ function toCandidate(row: StrainRow, traits: Record<string, number>): FinderCand
       num(row.ease_medium),
       num(row.ease_hard)
     ),
+    distributions,
   };
 }
 
@@ -135,13 +159,26 @@ function groupTraits(rows: TraitRow[]) {
  * the surviving rows. The scoring functions stay pure either way.
  */
 export async function loadScoringCandidates(): Promise<FinderCandidate[]> {
-  const [strains, traits] = await Promise.all([
+  const [strains, traits, distributions] = await Promise.all([
     query<StrainRow>(SELECT),
     query<TraitRow>('select strain_id, trait_key, weight from strain_traits'),
+    getAllStrainDistributions(),
   ]);
 
   const byStrain = groupTraits(traits);
-  return strains.map((row) => toCandidate(row, byStrain.get(row.id) ?? {}));
+  const empty: StrainDistributions = {
+    sativaPercent: [],
+    durationWeeks: [],
+    yieldGPlant: [],
+    heightCm: [],
+  };
+  return strains.map((row) =>
+    toCandidate(
+      row,
+      byStrain.get(row.id) ?? {},
+      distributions.get(row.id) ?? empty
+    )
+  );
 }
 
 /**
@@ -155,15 +192,28 @@ export async function loadScoringCandidate(
   const row = rows[0];
   if (!row) return null;
 
-  const traits = await query<TraitRow>(
-    'select strain_id, trait_key, weight from strain_traits where strain_id = $1',
-    [id]
-  );
+  const [traits, distributions] = await Promise.all([
+    query<TraitRow>(
+      'select strain_id, trait_key, weight from strain_traits where strain_id = $1',
+      [id]
+    ),
+    getStrainDistributions(id),
+  ]);
 
-  return toCandidate(row, groupTraits(traits).get(row.id) ?? {});
+  return toCandidate(
+    row,
+    groupTraits(traits).get(row.id) ?? {},
+    distributions
+  );
 }
 
 export function toSummary(candidate: FinderCandidate): FinderStrainSummary {
+  const indoorYieldGPlant =
+    candidate.distributions.yieldGPlant.length > 0
+      ? Number(
+          sampleQuantile(candidate.distributions.yieldGPlant, 0.5).toFixed(1)
+        )
+      : candidate.yieldOutdoorGPlant;
   return {
     id: candidate.id,
     breederSlug: candidate.breederSlug,
@@ -174,11 +224,12 @@ export function toSummary(candidate: FinderCandidate): FinderStrainSummary {
     seedType: candidate.seedType,
     sativaRatio: candidate.sativaRatio,
     durationWeeks: candidate.durationWeeks,
-    yieldGPlant: candidate.yieldOutdoorGPlant,
+    yieldGPlant: indoorYieldGPlant,
     heightCm: candidate.heightCm,
     odorLevel: candidate.odorLevel,
     traits: candidate.traits,
     ease: candidate.ease,
+    distributions: candidate.distributions,
   };
 }
 

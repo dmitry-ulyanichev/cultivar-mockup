@@ -31,7 +31,15 @@ If you tell us to avoid something and then explicitly ask for it in the finder, 
 
 ### Comparing a result
 
-Every match can be opened to show how it lines up against the strain you named. You see the two side by side: flavour, effects, balance, how easy each is to grow, and how fast. Where a number would be misleading on its own — the two growing clocks, for example — we say which measurement we are showing rather than quietly putting them on one scale.
+Every match can be opened to show how it lines up against the strain you named. You see the two side by side: flavour, effects, balance, how easy each is to grow, and how fast. Where a number would be misleading on its own — the two growing clocks, for example — we say which measurement we are showing rather than quietly putting them on one scale. You can also switch to a chart-by-chart view to compare the matches one trait at a time.
+
+## A strain page
+
+A strain page brings together the strain's flavor and effects profiles, sativa/indica balance, grow details, community photos, reviews, and a list of similar strains. Balance is described in plain language: indica-dominant, sativa-dominant, or balanced hybrid.
+
+The charts are drawn from the grower reports behind the strain, so clusters and smaller local peaks show up instead of one smooth average. The yield chart uses only indoor grows, and the plant-height chart excludes outdoor grows. When there are many minor flavor notes, they are grouped as "Other" and listed underneath the pie instead of crowding the key.
+
+You can compare similar strains chart by chart in the same way as finder results, with the strain you are viewing kept as the reference. The list shows five similar strains beside it, giving six comparison cards.
 
 ## Saving versus ranking
 
@@ -51,6 +59,8 @@ You can keep a ranking private, or publish it so others can see it. Published ra
 You can rate a strain, write about your experience, and add photos or videos. You can tell us how it grew for you: indoors, outdoors, or in a greenhouse; how difficult it was; how long it took; how tall it got; how much it yielded; and how it smelled.
 
 Reviews are public once approved. We do not offer a private review option — if you write it, it is meant to help others.
+
+The reviews list shows reviews written by registered members. Imported reference harvests help build averages and charts, but they are not shown as community reviews. The review count in the profile header is shown in bands such as 5+, 20+, or 100+ reviews.
 
 Photos are welcome at every stage, from seedling to harvest to cured flower.
 

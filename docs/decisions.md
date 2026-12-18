@@ -97,10 +97,11 @@ keeping the public identity pseudonymous and the data collected minimal.
 
 - One editable opinion per user per strain. Edits create a new content version and re-enter moderation.
 - `origin` is `user`, `legacy`, or `import`. Detailed source is retained in `source_ref` for audit, licensing, and takedowns.
-- Source-imported GrowDiaries harvests use `origin = 'legacy'`, `status = 'approved'`, `source_ref = diary_url`, and `source_author = grower`; they have no profile. Approved legacy and user opinions carry equal weight in catalog aggregates. Imported rows are updated/tombstoned in place by the importer, while `origin = 'user'` rows are never read or modified by the importer.
+- Source-imported GrowDiaries harvests use `origin = 'legacy'`, `status = 'approved'`, `source_ref = diary_url`, and `source_author = grower`; they have no profile. Approved legacy and user opinions carry equal weight in catalog aggregates. Imported rows are updated/tombstoned in place by the importer, while `origin = 'user'` rows are never read or modified by the importer. Public community reviews return only approved `origin = 'user'` rows; legacy rows remain aggregate and chart inputs and are not rendered as reviews.
+- The profile headline review count buckets all approved opinions (legacy and user) into `5+`, `10+`, `20+`, `50+`, `100+`, or `500+ reviews`; the reviews section count reflects only visible member reviews.
 - Legacy and imported rows are normalized on insert (ratings, units, dates) and become normal dataset rows.
 - Ratings are canonical on a 1–5 scale. A source 0–10 rating is stored as `rating = rating_raw / 2` (one decimal) with `rating_raw` preserved and `rating_scale = 10`, so the UI continues to render 1–5 stars and averages such as 4.6/5.
-- Catalog aggregates on `strains` and `strain_traits` are derived from approved opinions by one function, `refresh_strain_aggregates(strain_id)`. It runs when the importer finishes a delta for affected strains and when a review is approved; any later edit/takedown/restore path that changes the approved-opinion set must call it too.
+- Catalog aggregates on `strains` and `strain_traits` are derived from approved opinions by one function, `refresh_strain_aggregates(strain_id)`. It runs when the importer finishes a delta for affected strains and when a review is approved; any later edit/takedown/restore path that changes the approved-opinion set must call it too. The `height_cm` aggregate excludes opinions marked `outdoor` (migration `0010`); other charts derive their distributions at read time from approved opinions (see §5.6).
 - `status` lifecycle: `draft → pending → approved | rejected`, with `hidden` as an administrative takedown. Author deletion uses `deleted_at`.
 - Reviews are public. There is no user-controlled private/public toggle.
 - Multi-valued traits (flavors, effects, side effects, reported uses) live in `opinion_traits`, keyed by canonical language-neutral IDs such as `flavor:mint`, `effect:relaxed`, `side_effect:anxiety`, `use:sleep`.
@@ -174,15 +175,28 @@ keeping the public identity pseudonymous and the data collected minimal.
 
 **Decided**
 
-- The catalog's single yield metric is **g/plant** (`yield_outdoor_g_plant`), used for indoor and outdoor grows alike. There is no indoor/outdoor follow-up and no g/m² ranking metric; the old `indoor`/`outdoor`/`either` URL values alias to "any".
+- Ranking's single yield metric is **g/plant** (`yield_outdoor_g_plant`), aggregated from all approved non-null harvest yields for indoor and outdoor grows alike. There is no indoor/outdoor follow-up and no g/m² ranking metric; the old `indoor`/`outdoor`/`either` URL values alias to "any".
+- The profile and finder charts are **Yield per Plant Indoors** and **Plant Height Indoors**. Yield per Plant Indoors restricts its samples and displayed/compared summary to approved opinions with `environment = 'indoor'`. Plant Height Indoors and the catalog `height_cm` aggregate exclude opinions marked `environment = 'outdoor'` (migration `0010`).
 - Both yield and height differ systematically by seed type (initial mockup medians: 135 g/plant autoflower vs 950 photoperiod; 92 cm autoflower vs 110 cm photoperiod). They rank across types through a **parity factor** rather than a hard filter: each type's value is multiplied by `(benchmarkTypical / typeTypical)^SEED_TYPE_PARITY` with `SEED_TYPE_PARITY = 0.6`. Yield levels onto the photoperiod scale; height levels onto the autoflower (compact) scale.
 - The parity is deliberately partial: an outstanding autoflower can outrank a weak photoperiod, but the biggest photoperiods still lead yield. `0.6` and the type medians were calibrated against the original 46-strain mockup catalog and are expected to be retuned as the source-grown catalog changes.
-- Charts show the catalog numbers as stored (g/plant, cm) and label them; only ranking and row highlights use the levelled values or type-relative ratios.
+- Charts show the stored/derived indoor g/plant and cm values and label the indoor scope; only ranking and row highlights use the levelled values or type-relative ratios.
 - Old height URL values (`micro`/`tent`/`open`) alias to "any", like the old yield values.
 
-**Why:** raw numbers would make "High yield" a photoperiod list and "Compact height" an autoflower list every time. A hard type filter would hide real cross-type differences; a partial multiplicative parity corrects most of the gap while keeping the catalog's actual differences visible. Highlight labels use type-relative ratios (e.g. ≥1.25× the type's typical yield, ≤0.85× typical height) so a photoperiod is not called compact by autoflower standards or an autoflower modest by photoperiod standards.
+**Why:** raw numbers would make "High yield" a photoperiod list and "Compact height" an autoflower list every time. A hard type filter would hide real cross-type differences; a partial multiplicative parity corrects most of the gap while keeping the catalog's actual differences visible. Indoor-only chart scopes keep outdoor harvest heights and yields from distorting the charts; highlight labels use type-relative ratios (e.g. ≥1.25× the type's typical yield, ≤0.85× typical height) so a photoperiod is not called compact by autoflower standards or an autoflower modest by photoperiod standards.
 
-### 5.6 Avoid-constraint warnings
+### 5.6 Charts, balance consensus, and profile comparisons
+
+**Decided**
+
+- Ridge charts draw their distributions from individual approved `strain_opinions` measurements at read time, falling back to a mockup-style synthetic spread only when there are too few samples. This applies to balance (perceived sativa percentage), duration (cycle/flower days on the strain's own clock), yield, and height. Hover copy says "Rarely reported" when the density is sparse.
+- Sativa/indica balance uses the mockup's Huber-weighted consensus over approved perceived-balance votes rather than a raw average. That consensus drives the balance ridge pin and summary, the plain-language labels (`Indica-dominant`, `Sativa-dominant`, `Balanced hybrid`) in the profile header, Similar Strains, and Ranked Matches, and the finder's candidate balance/similarity inputs. Rating stars are replaced by the balance label in the Similar Strains and Ranked Matches rows.
+- Flavor pies fold notes below 3% into `Other` when two or more minor notes exist; a single minor note stays named. `Other` is not shown in the legend column; its breakdown is listed below the pie and hovering or focusing that line highlights the `Other` slice. In the chart-by-chart comparison view, the shared flavor labels pin to the top of the viewport while scrolling. The profile pie is sized and centered to align with the effects radar.
+- The profile's "Strains Similar to …" section is capped at five similar strains; together with the profile strain as the "This strain" reference, the comparison view has six tiles in an even grid. It uses the same list/chart-by-chart switcher as Ranked Matches, while list rows keep the semantic comparison notes and profile links.
+- On the cultivation profile, Odor Level and Grow Difficulty share a column matching the height of the Plant Height Indoors chart; extra vertical space is placed between them so the Grow Difficulty legend aligns with the height chart's Typical line.
+
+**Why:** the catalog keeps scalar summaries for ranking, but individual grower reports carry the texture that makes ridges honest and useful; Huber weighting keeps outlier balance votes from skewing a consensus, and the shared chart/view vocabulary keeps profile and finder comparisons consistent.
+
+### 5.7 Avoid-constraint warnings
 
 **Decided (unbuilt)**
 

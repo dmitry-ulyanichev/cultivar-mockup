@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   formatDurationLabel,
   formatMediaStage,
+  formatReviewCountLabel,
   getBalanceLabel,
   getOdorSummary,
 } from './strain-display';
@@ -13,6 +14,23 @@ test('balance label keeps 45/55 and 50/50 balanced and drops percentages', () =>
   assert.equal(getBalanceLabel({ sativaRatio: 40 }), 'Indica-dominant');
   assert.equal(getBalanceLabel({ sativaRatio: 75 }), 'Sativa-dominant');
   assert.equal(getBalanceLabel({ sativaRatio: null }), null);
+});
+
+test('review count floors to the headline tiers', () => {
+  assert.equal(formatReviewCountLabel(5), '5+ reviews');
+  assert.equal(formatReviewCountLabel(9), '5+ reviews');
+  assert.equal(formatReviewCountLabel(10), '10+ reviews');
+  assert.equal(formatReviewCountLabel(19), '10+ reviews');
+  assert.equal(formatReviewCountLabel(20), '20+ reviews');
+  assert.equal(formatReviewCountLabel(49), '20+ reviews');
+  assert.equal(formatReviewCountLabel(50), '50+ reviews');
+  assert.equal(formatReviewCountLabel(99), '50+ reviews');
+  assert.equal(formatReviewCountLabel(100), '100+ reviews');
+  assert.equal(formatReviewCountLabel(499), '100+ reviews');
+  assert.equal(formatReviewCountLabel(500), '500+ reviews');
+  assert.equal(formatReviewCountLabel(1200), '500+ reviews');
+  assert.equal(formatReviewCountLabel(1), '1 review');
+  assert.equal(formatReviewCountLabel(0), null);
 });
 
 test('odor level maps to Mild, Average, Strong', () => {

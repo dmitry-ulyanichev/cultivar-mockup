@@ -6,6 +6,7 @@ import { useReducedMotion, motion } from 'motion/react';
 import type { Criterion } from '@/lib/finder/scoring';
 import type { FinderMatchRow, FinderStrainSummary } from '@/lib/finder/types';
 import { getRowHighlights } from '@/lib/finder/charts';
+import { getBalanceLabel } from '@/lib/strain-display';
 import { strainPath } from '@/lib/strain-url';
 import {
   ComparisonChartStack,
@@ -37,14 +38,6 @@ interface Props {
 
 /** Match tiles added per Load more click (keeps the two-column rows even). */
 const TILE_PAGE_SIZE = 4;
-
-function StarIcon({ className = '' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
-      <path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9L12 2.5z" />
-    </svg>
-  );
-}
 
 function TrendingUpIcon({ className = '' }: { className?: string }) {
   return (
@@ -342,6 +335,9 @@ export function MatchResultsPanel({
             // Pin it while its expanded charts scroll underneath.
             const pinHeading =
               isExpanded && hasChartedCriteria && !reference;
+            const balanceLabel = getBalanceLabel({
+              sativaRatio: match.sativaRatio,
+            });
             const rowHighlights = getRowHighlights({
               traits: match.traits ?? {},
               criteria,
@@ -413,10 +409,9 @@ export function MatchResultsPanel({
                         </span>
                         <div className="mt-0.5 flex min-w-0 items-center gap-2.5 text-xs text-mist-500">
                           <span className="truncate">{match.breeder}</span>
-                          {match.rating !== null && (
-                            <span className="inline-flex shrink-0 items-center gap-0.5 font-mono tabular-nums text-mist-300">
-                              <StarIcon className="h-3 w-3 shrink-0 -translate-y-px text-amber-400" />
-                              {match.rating.toFixed(1)}/5
+                          {balanceLabel && (
+                            <span className="shrink-0 text-mist-300">
+                              {balanceLabel}
                             </span>
                           )}
                         </div>

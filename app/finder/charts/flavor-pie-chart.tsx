@@ -212,6 +212,8 @@ interface Props {
   referenceName?: string;
   referenceTraits?: Record<string, number>;
   highlightedFlavors?: string[];
+  /** Profile page layout: larger single pie centered on the effects dial's axis. */
+  profile?: boolean;
 }
 
 export function FlavorPieComparison({
@@ -220,39 +222,46 @@ export function FlavorPieComparison({
   referenceName,
   referenceTraits,
   highlightedFlavors = [],
+  profile = false,
 }: Props) {
   const [hovered, setHovered] = useState<string | null>(null);
 
   const hasReference = Boolean(referenceName && referenceTraits);
   const referenceLabel = referenceName ?? '';
   const hasHighlight = highlightedFlavors.length > 0;
+  const useProfileLayout = profile && !hasReference;
   const matchedItems = getChartFlavors(matchedTraits, highlightedFlavors, 3);
   const refItems = referenceTraits
     ? getChartFlavors(referenceTraits, highlightedFlavors, 3)
     : [];
-  // One legend for both pies, ordered by combined share, "Other" pinned last.
+  // One legend for named flavors across both pies. Minor notes are grouped into
+  // the "Other" slice but kept out of the legend column; their breakdown is
+  // listed beneath the chart instead, matching the mockup's profile pie.
   const flavorUnion = (() => {
     const totals = new Map<string, number>();
-    let hasOther = false;
 
     const add = (list: ChartFlavorItem[]) => {
       for (const item of list) {
-        if (item.isOther) hasOther = true;
-        else totals.set(item.flavor, (totals.get(item.flavor) ?? 0) + item.exactPercent);
+        if (!item.isOther) {
+          totals.set(item.flavor, (totals.get(item.flavor) ?? 0) + item.exactPercent);
+        }
       }
     };
     add(matchedItems);
     add(refItems);
 
-    const ordered = [...totals.entries()].sort((a, b) => b[1] - a[1]).map(([f]) => f);
-    if (hasOther) ordered.push('other');
-    return ordered;
+    return [...totals.entries()].sort((a, b) => b[1] - a[1]).map(([f]) => f);
   })();
 
   const matchedOther = matchedItems.find((item) => item.isOther);
   const refOther = refItems.find((item) => item.isOther);
-  const showOtherDetail =
-    hovered === 'other' && Boolean(matchedOther?.otherBreakdown || refOther?.otherBreakdown);
+  const hasOtherBreakdown = Boolean(
+    matchedOther?.otherBreakdown || refOther?.otherBreakdown
+  );
+  const isOtherHovered = hovered === 'other';
+  const isOtherDimmed =
+    (hovered !== null && !isOtherHovered) ||
+    (hovered === null && hasHighlight);
 
 
   // Container query breakpoints. The chart is a size container so the legend
@@ -334,11 +343,13 @@ export function FlavorPieComparison({
           className={
             hasReference
               ? 'order-1 grid w-full grid-cols-1 items-center gap-4 sm:grid-cols-2 sm:divide-x sm:divide-white/[0.06] @min-[750px]:col-start-1 @min-[750px]:row-start-1 @min-[750px]:justify-self-center'
-              : // Match the effects dial's height so the pie's midpoint sits on
-                // the same line as the dial. The fixed-height box is top-aligned
-                // and independent of the legend height: a long flavor list can
-                // grow downward without moving the pie centre.
-                'order-1 flex h-[min(232px,84.05797cqw)] w-full items-center justify-center @min-[364px]:col-start-1 @min-[364px]:row-start-1 @min-[364px]:self-start'
+              : // Match the effects dial's chart box height so the pie midpoint
+                // sits on the same horizontal line as the dial. The fixed-height
+                // box is top-aligned and independent of the legend height: a
+                // long flavor list can grow downward without moving the centre.
+                useProfileLayout
+                ? 'order-1 flex h-[280px] w-full items-center justify-center @min-[364px]:col-start-1 @min-[364px]:row-start-1 @min-[364px]:self-start'
+                : 'order-1 flex h-[min(232px,84.05797cqw)] w-full items-center justify-center @min-[364px]:col-start-1 @min-[364px]:row-start-1 @min-[364px]:self-start'
           }
         >
           <div className="flex flex-col items-center">
@@ -346,10 +357,12 @@ export function FlavorPieComparison({
               className={
                 hasReference
                   ? 'w-[170px] max-w-full'
-                  : // Once the legend sits beside the pie, shrink the pie only
-                    // as far as needed (at tiny columns the legend moves below
-                    // instead, so the pie keeps its full size there).
-                    'w-[196px] max-w-full @min-[364px]:w-[min(196px,calc(100cqw-194px))]'
+                  : useProfileLayout
+                    ? 'w-[224px] max-w-full @min-[364px]:w-[min(224px,calc(100cqw-194px))]'
+                    : // Once the legend sits beside the pie, shrink the pie only
+                      // as far as needed (at tiny columns the legend moves below
+                      // instead, so the pie keeps its full size there).
+                      'w-[196px] max-w-full @min-[364px]:w-[min(196px,calc(100cqw-194px))]'
               }
             >
               <PieSvg
@@ -358,9 +371,9 @@ export function FlavorPieComparison({
                 highlighted={highlightedFlavors}
                 hovered={hovered}
                 onHover={setHovered}
-                size={hasReference ? 170 : 196}
-                radius={hasReference ? 54 : 62}
-                labelRadius={hasReference ? 70 : 79}
+                size={hasReference ? 170 : useProfileLayout ? 224 : 196}
+                radius={hasReference ? 54 : useProfileLayout ? 72 : 62}
+                labelRadius={hasReference ? 70 : useProfileLayout ? 91 : 79}
               />
             </div>
           </div>
@@ -384,40 +397,99 @@ export function FlavorPieComparison({
         </div>
       </div>
 
-      {showOtherDetail && (
-        <div className="flex flex-col gap-1 border-t border-white/[0.06] pt-2 text-[11px] leading-relaxed text-mist-500">
-          {matchedOther?.otherBreakdown && (
-            <div>
-              <span className="font-medium text-mist-300">
-                {hasReference ? `${matchedName} — Other: ` : 'Other: '}
+      {hasOtherBreakdown && (
+        <div className="w-full self-start border-t border-white/[0.06] pt-2.5">
+          <button
+            type="button"
+            onMouseEnter={() => setHovered('other')}
+            onMouseLeave={() => setHovered(null)}
+            onFocus={() => setHovered('other')}
+            onBlur={() => setHovered(null)}
+            onClick={() =>
+              setHovered((prev) => (prev === 'other' ? null : 'other'))
+            }
+            className={`block w-full rounded px-1 py-0.5 text-left text-xs leading-relaxed transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-leaf-400 ${
+              isOtherDimmed ? 'opacity-40' : 'opacity-100'
+            }`}
+          >
+            <span className="mr-1 inline-flex items-center gap-1.5 align-baseline">
+              <span
+                className="inline-block h-2.5 w-4 shrink-0 translate-y-[0.5px] rounded-[2px] transition-shadow duration-150"
+                style={{
+                  backgroundColor: getFlavorColor('other'),
+                  boxShadow: isOtherHovered
+                    ? '0 0 0 1.5px #F3F5F8'
+                    : undefined,
+                }}
+              />
+              <span
+                className={
+                  isOtherHovered
+                    ? 'font-semibold text-mist-50'
+                    : 'font-medium text-mist-300'
+                }
+              >
+                Other:
               </span>
-              {matchedOther.otherBreakdown.map((item, index) => (
-                <span key={item.flavor}>
-                  {index > 0 && ' · '}
-                  {titleCase(item.flavor)}{' '}
-                  <span className="font-mono tabular-nums text-mist-600">
-                    {item.percent}%
+            </span>
+
+            {!hasReference && matchedOther?.otherBreakdown && (
+              <span
+                className={isOtherHovered ? 'text-mist-200' : 'text-mist-500'}
+              >
+                {matchedOther.otherBreakdown.map((item, index) => (
+                  <span key={item.flavor}>
+                    {index > 0 && ' · '}
+                    {titleCase(item.flavor)}{' '}
+                    <span
+                      className={`font-mono text-[11px] tabular-nums ${
+                        isOtherHovered ? 'text-mist-300' : 'text-mist-600'
+                      }`}
+                    >
+                      {item.percent}%
+                    </span>
                   </span>
-                </span>
-              ))}
-            </div>
-          )}
-          {hasReference && refOther?.otherBreakdown && (
-            <div>
-              <span className="font-medium text-mist-300">
-                {referenceName} — Other:{' '}
+                ))}
               </span>
-              {refOther.otherBreakdown.map((item, index) => (
-                <span key={item.flavor}>
-                  {index > 0 && ' · '}
-                  {titleCase(item.flavor)}{' '}
-                  <span className="font-mono tabular-nums text-mist-600">
-                    {item.percent}%
+            )}
+
+            {hasReference && (
+              <span className="mt-0.5 block text-[11px] leading-relaxed text-mist-500">
+                {matchedOther?.otherBreakdown && (
+                  <span className="block">
+                    <span className="font-medium text-mist-300">
+                      {matchedName} — Other:{' '}
+                    </span>
+                    {matchedOther.otherBreakdown.map((item, index) => (
+                      <span key={item.flavor}>
+                        {index > 0 && ' · '}
+                        {titleCase(item.flavor)}{' '}
+                        <span className="font-mono tabular-nums text-mist-600">
+                          {item.percent}%
+                        </span>
+                      </span>
+                    ))}
                   </span>
-                </span>
-              ))}
-            </div>
-          )}
+                )}
+                {refOther?.otherBreakdown && (
+                  <span className="block">
+                    <span className="font-medium text-mist-300">
+                      {referenceName} — Other:{' '}
+                    </span>
+                    {refOther.otherBreakdown.map((item, index) => (
+                      <span key={item.flavor}>
+                        {index > 0 && ' · '}
+                        {titleCase(item.flavor)}{' '}
+                        <span className="font-mono tabular-nums text-mist-600">
+                          {item.percent}%
+                        </span>
+                      </span>
+                    ))}
+                  </span>
+                )}
+              </span>
+            )}
+          </button>
         </div>
       )}
     </div>

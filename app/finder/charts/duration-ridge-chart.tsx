@@ -2,16 +2,16 @@
 
 import { useId, useMemo, useRef, useState } from 'react';
 import { getWeeksScale } from '@/lib/finder/duration';
-import { roundCoord } from '@/lib/finder/charts';
+import { roundCoord, sampleQuantile } from '@/lib/finder/charts';
 
 /**
  * Duration ridge, the finder's port of the mockup's `DensityRangeBar`.
  *
- * The catalog stores one duration per strain rather than a distribution, so the
- * ridge is synthesized around it the same way the balance chart synthesizes its
- * spread: a smooth curve, a typical band, an average pin. The hover readout is
- * density-based ("Typical range", "Less common") instead of claiming a share of
- * grower reports we do not have.
+ * When approved opinions carry grower cycle or flowering days, the ridge is
+ * drawn from those measurements with the mockup's weekly bandwidth. Strains
+ * without them fall back to a synthetic spread around the catalog duration: a
+ * smooth curve, a typical band, an average pin. The hover readout stays
+ * density-based ("Typical range", "Less common").
  *
  * Each chart is labelled with the metric its seed type actually uses —
  * seed-to-harvest for autoflowers, flowering for photoperiods — because those
@@ -64,12 +64,15 @@ function formatWeeks(value: number): string {
 
 export function DurationRidgeChart({
   durationWeeks,
+  samples,
   measure,
   accentColor,
   scale,
 }: {
   /** Catalog duration in weeks, in this strain's own metric. */
   durationWeeks: number | null;
+  /** Approved grower durations in weeks, on the same metric clock. */
+  samples?: number[];
   /** "Seed-to-harvest" or "Flowering", from the strain's seed type. */
   measure: string;
   accentColor: string;
@@ -82,7 +85,25 @@ export function DurationRidgeChart({
 
   const spread = useMemo(() => {
     if (durationWeeks === null) {
-      return { points: [], totalWeight: 0, typicalLow: 0, typicalHigh: 0 };
+      return {
+        points: [],
+        totalWeight: 0,
+        typicalLow: 0,
+        typicalHigh: 0,
+        bandwidth: BANDWIDTH,
+      };
+    }
+    const cleanSamples = (samples ?? []).filter((value) =>
+      Number.isFinite(value)
+    );
+    if (cleanSamples.length >= 2) {
+      return {
+        points: cleanSamples.map((value) => ({ value, weight: 1 })),
+        totalWeight: cleanSamples.length,
+        typicalLow: sampleQuantile(cleanSamples, 0.25),
+        typicalHigh: sampleQuantile(cleanSamples, 3 / 4),
+        bandwidth: 0.68,
+      };
     }
     const points = SPREAD_OFFSETS.map(({ offset, weight }) => ({
       value: Math.max(0, durationWeeks + offset),
@@ -93,8 +114,9 @@ export function DurationRidgeChart({
       totalWeight: points.reduce((sum, point) => sum + point.weight, 0),
       typicalLow: weightedPercentile(points, 0.25),
       typicalHigh: weightedPercentile(points, 0.75),
+      bandwidth: BANDWIDTH,
     };
-  }, [durationWeeks]);
+  }, [durationWeeks, samples]);
 
   const span = Math.max(0.001, scale.max - scale.min);
 
@@ -102,7 +124,7 @@ export function DurationRidgeChart({
     const evalDensity = (x: number) => {
       let sum = 0;
       for (const point of spread.points) {
-        const z = (x - point.value) / BANDWIDTH;
+        const z = (x - point.value) / spread.bandwidth;
         sum += point.weight * Math.exp(-0.5 * z * z);
       }
       return sum / spread.totalWeight;
@@ -169,7 +191,7 @@ export function DurationRidgeChart({
     if (inTypical) return 'Typical';
     const density = densityAt(hoverWeeks);
     if (density >= 0.78) return 'Peak likelihood';
-    return density >= 0.22 ? 'Less common' : 'Rare outcome';
+    return density >= 0.22 ? 'Less common' : 'Rarely reported';
   })();
 
   const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>) => {

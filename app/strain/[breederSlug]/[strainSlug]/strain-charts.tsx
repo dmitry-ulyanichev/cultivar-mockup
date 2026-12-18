@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import type { EaseBreakdown } from '@/lib/finder/types';
+import type { EaseBreakdown, StrainDistributions } from '@/lib/finder/types';
 import { durationMeasure } from '@/lib/finder/duration';
 import { BalanceRidgeChart } from '@/app/finder/charts/balance-ridge-chart';
 import {
@@ -39,6 +39,7 @@ interface StrainChartsProps {
   yieldGPlant: number | null;
   ease: EaseBreakdown | null;
   traits: Record<string, number>;
+  distributions?: StrainDistributions;
   growDataLink?: ReactNode;
 }
 
@@ -69,6 +70,7 @@ export function StrainCharts({
   yieldGPlant,
   ease,
   traits,
+  distributions,
   growDataLink,
 }: StrainChartsProps) {
   const hasFlavor = Object.entries(traits).some(
@@ -78,9 +80,17 @@ export function StrainCharts({
     ([key, weight]) => key.startsWith('effect:') && weight > 0
   );
 
-  const durationScale = durationScaleFor([durationWeeks]);
-  const yieldScale = metricScaleFor([yieldGPlant]);
-  const heightScale = metricScaleFor([heightCm]);
+  const balanceSamples = distributions?.sativaPercent;
+  const durationSamples = distributions?.durationWeeks;
+  const yieldSamples = distributions?.yieldGPlant;
+  const heightSamples = distributions?.heightCm;
+
+  const durationScale = durationScaleFor([
+    durationWeeks,
+    ...(durationSamples ?? []),
+  ]);
+  const yieldScale = metricScaleFor([yieldGPlant, ...(yieldSamples ?? [])]);
+  const heightScale = metricScaleFor([heightCm, ...(heightSamples ?? [])]);
 
   const cultivationOrder = CHART_GROUPS.flat().filter(
     (type) => CULTIVATION_TRAITS.has(type) && type !== 'balance'
@@ -98,7 +108,10 @@ export function StrainCharts({
     switch (type) {
       case 'balance':
         return sativaRatio !== null ? (
-          <BalanceRidgeChart sativaRatio={sativaRatio} />
+          <BalanceRidgeChart
+            sativaRatio={sativaRatio}
+            samples={balanceSamples}
+          />
         ) : (
           <p className="text-xs text-mist-500">
             No balance data for this strain yet.
@@ -109,8 +122,9 @@ export function StrainCharts({
         return (
           <GrowMetricRidgeChart
             value={yieldGPlant}
+            samples={yieldSamples}
             unit="g/plant"
-            label="Yield per plant"
+            label="Yield per Plant Indoors"
             accentColor="#F59E0B"
             scale={yieldScale}
             higherIsBetter
@@ -121,6 +135,7 @@ export function StrainCharts({
         return (
           <DurationRidgeChart
             durationWeeks={durationWeeks}
+            samples={durationSamples}
             measure={durationMeasure(seedType)}
             accentColor="#34D399"
             scale={durationScale}
@@ -131,8 +146,9 @@ export function StrainCharts({
         return (
           <GrowMetricRidgeChart
             value={heightCm}
+            samples={heightSamples}
             unit="cm"
-            label="Plant height"
+            label="Plant Height Indoors"
             accentColor="#60A5FA"
             scale={heightScale}
             higherIsBetter={false}
@@ -168,6 +184,7 @@ export function StrainCharts({
           <div className="mx-auto w-full max-w-[460px]">
             {hasFlavor ? (
               <FlavorPieComparison
+                profile
                 matchedName={strainName}
                 matchedTraits={traits}
               />
@@ -205,10 +222,17 @@ export function StrainCharts({
           {sativaRatio !== null ? (
             <>
               <div className="md:hidden">
-                <BalanceRidgeChart sativaRatio={sativaRatio} />
+                <BalanceRidgeChart
+                  sativaRatio={sativaRatio}
+                  samples={balanceSamples}
+                />
               </div>
               <div className="hidden md:block">
-                <BalanceRidgeChart sativaRatio={sativaRatio} wide />
+                <BalanceRidgeChart
+                  sativaRatio={sativaRatio}
+                  samples={balanceSamples}
+                  wide
+                />
               </div>
             </>
           ) : (
@@ -236,7 +260,7 @@ export function StrainCharts({
           {firstRow.map(renderCultivationCell)}
           {secondRowStart.map(renderCultivationCell)}
           {stackedColumn.length > 0 && (
-            <div className="flex min-w-0 w-full max-w-[460px] flex-col gap-7">
+            <div className="flex min-w-0 w-full max-w-[460px] flex-col justify-between gap-7">
               {stackedColumn.map(renderCultivationCell)}
             </div>
           )}

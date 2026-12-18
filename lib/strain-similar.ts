@@ -1,8 +1,10 @@
 import 'server-only';
 import {
   loadScoringCandidates,
+  toSummary,
   type FinderCandidate,
 } from './finder/candidates';
+import type { FinderStrainSummary } from './finder/types';
 import { strainSimilarity } from './finder/similarity';
 
 /**
@@ -27,9 +29,13 @@ export interface SimilarStrain {
   breeder: string;
   breederCode: string;
   seedType: string | null;
+  /** Sativa share, 0–100, for the similar-list balance readout. */
+  sativaRatio: number | null;
   rating: number | null;
   matchPercent: number;
   notes: SimilarStrainNote[];
+  /** Full chart-ready summary for the profile's chart-by-chart comparison. */
+  summary: FinderStrainSummary;
 }
 
 const ODOR_RANK: Record<string, number> = {
@@ -148,7 +154,7 @@ function buildComparisonNotes(
 
 export async function getSimilarCatalogStrains(
   strainId: string,
-  limit = 6
+  limit = 5
 ): Promise<SimilarStrain[]> {
   const candidates = await loadScoringCandidates();
   const base = candidates.find((candidate) => candidate.id === strainId);
@@ -169,9 +175,11 @@ export async function getSimilarCatalogStrains(
         breeder: candidate.breeder,
         breederCode: candidate.breederCode,
         seedType: candidate.seedType,
+        sativaRatio: candidate.sativaRatio,
         rating: candidate.rating,
         matchPercent,
         notes: buildComparisonNotes(base, candidate),
+        summary: toSummary(candidate),
       };
     })
     .sort(

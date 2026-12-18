@@ -9,6 +9,7 @@ import {
 } from '@/lib/catalog-cache';
 import { StrainViewTracker } from '@/components/strain-view-tracker';
 import {
+  getApprovedMemberReviewCount,
   getApprovedReviewCount,
   getApprovedReviews,
 } from '@/lib/reviews-read';
@@ -17,15 +18,19 @@ import {
   formatDurationLabel,
   formatMeasure,
   formatMediaStage,
+  formatReviewCountLabel,
   getBalanceLabel,
   getOdorSummary,
 } from '@/lib/strain-display';
-import type { SimilarStrainNote } from '@/lib/strain-similar';
-import { strainPath } from '@/lib/strain-url';
+import { getStrainDistributions } from '@/lib/strain-distributions';
+import { getEffectiveSativaRatio } from '@/lib/finder/balance';
+import { sampleQuantile } from '@/lib/finder/charts';
+import type { FinderStrainSummary } from '@/lib/finder/types';
 import { BackButton } from './back-button';
 import { ContributionLink } from './contribution-link';
 import { MediaGallery, type GalleryMediaItem } from './media-gallery';
 import { ReviewsSection } from './reviews-section';
+import { SimilarStrainsPanel } from './similar-strains-panel';
 import { StrainCharts } from './strain-charts';
 
 export async function generateStaticParams() {
@@ -134,17 +139,6 @@ function StarIcon({ className = '' }: { className?: string }) {
   );
 }
 
-function noteClass(tone: SimilarStrainNote['tone']): string {
-  switch (tone) {
-    case 'positive':
-      return 'text-leaf-300';
-    case 'negative':
-      return 'text-rose-300/90';
-    case 'neutral':
-      return 'text-mist-500';
-  }
-}
-
 async function StrainContent({
   params,
 }: {
@@ -155,12 +149,15 @@ async function StrainContent({
 
   if (!strain) notFound();
 
-  const [allTraits, similar, reviews, reviewCount] = await Promise.all([
-    getCachedStrainTraits(strain.id, 64),
-    getCachedSimilarStrains(strain.id, 6),
-    getApprovedReviews(strain.id),
-    getApprovedReviewCount(strain.id),
-  ]);
+  const [allTraits, similar, reviews, reviewCount, memberReviewCount, distributions] =
+    await Promise.all([
+      getCachedStrainTraits(strain.id, 64),
+      getCachedSimilarStrains(strain.id, 5),
+      getApprovedReviews(strain.id),
+      getApprovedReviewCount(strain.id),
+      getApprovedMemberReviewCount(strain.id),
+      getStrainDistributions(strain.id),
+    ]);
 
   const traits: Record<string, number> = {};
   for (const trait of allTraits) {
@@ -204,12 +201,46 @@ async function StrainContent({
     }
   }
 
+  const effectiveSativaRatio = getEffectiveSativaRatio(
+    strain.sativaRatio,
+    distributions.sativaPercent
+  );
+  // Indoor Plant Height uses only non-outdoor measurements; derive it from the
+  // filtered samples so the chart and header cannot inherit an outdoor median.
+  const indoorHeightCm =
+    distributions.heightCm.length > 0
+      ? Number(sampleQuantile(distributions.heightCm, 0.5).toFixed(1))
+      : strain.heightCm;
+  // Yield per Plant Indoors uses only indoor measurements; derive its summary
+  // from the filtered samples so the chart cannot inherit an outdoor median.
+  const indoorYieldGPlant =
+    distributions.yieldGPlant.length > 0
+      ? Number(sampleQuantile(distributions.yieldGPlant, 0.5).toFixed(1))
+      : strain.yieldOutdoorGPlant;
   const balanceLabel = getBalanceLabel({
-    sativaRatio: strain.sativaRatio,
+    sativaRatio: effectiveSativaRatio,
   });
+  const reviewTier = formatReviewCountLabel(reviewCount);
   const odorSummary = getOdorSummary(strain.odorLevel);
   const durationLabel =
     strain.seedType === 'Autoflower' ? 'Seed to Harvest' : 'Flowering Time';
+  const referenceSummary: FinderStrainSummary = {
+    id: strain.id,
+    breederSlug: strain.breederSlug,
+    slug: strain.slug,
+    name: strain.name,
+    breeder: strain.breeder,
+    breederCode: strain.breederCode,
+    seedType: strain.seedType,
+    sativaRatio: effectiveSativaRatio,
+    durationWeeks: strain.durationWeeks,
+    yieldGPlant: indoorYieldGPlant,
+    heightCm: indoorHeightCm,
+    odorLevel: strain.odorLevel,
+    traits,
+    ease,
+    distributions,
+  };
 
   return (
     <>
@@ -257,12 +288,9 @@ async function StrainContent({
                     </span>
                   </>
                 )}
-                {reviewCount > 0 && (
+                {reviewTier && (
                   <>
-                    <span className="text-xs text-mist-500">
-                      {reviewCount}{' '}
-                      {reviewCount === 1 ? 'review' : 'reviews'}
-                    </span>
+                    <span className="text-xs text-mist-500">{reviewTier}</span>
                     <span
                       aria-hidden="true"
                       className="text-xs text-mist-600"
@@ -296,13 +324,21 @@ async function StrainContent({
               <div>
                 <dt className="text-mist-500">Yield Per Plant</dt>
                 <dd className="mt-0.5 block font-mono text-sm font-semibold tabular-nums text-mist-50">
-                  {formatMeasure(strain.yieldOutdoorGPlant, ' g/plant')}
+                  {formatMeasure(
+                    indoorYieldGPlant === null
+                      ? null
+                      : Math.round(indoorYieldGPlant),
+                    ' g/plant'
+                  )}
                 </dd>
               </div>
               <div>
                 <dt className="text-mist-500">Typical Height</dt>
                 <dd className="mt-0.5 block font-mono text-sm font-semibold tabular-nums text-mist-50">
-                  {formatMeasure(strain.heightCm, ' cm')}
+                  {formatMeasure(
+                    indoorHeightCm === null ? null : Math.round(indoorHeightCm),
+                    ' cm'
+                  )}
                 </dd>
               </div>
               <div>
@@ -332,13 +368,14 @@ async function StrainContent({
         <StrainCharts
           strainName={strain.name}
           seedType={strain.seedType}
-          sativaRatio={strain.sativaRatio}
+          sativaRatio={effectiveSativaRatio}
           odorLevel={strain.odorLevel}
           durationWeeks={strain.durationWeeks}
-          heightCm={strain.heightCm}
-          yieldGPlant={strain.yieldOutdoorGPlant}
+          heightCm={indoorHeightCm}
+          yieldGPlant={indoorYieldGPlant}
           ease={ease}
           traits={traits}
+          distributions={distributions}
           growDataLink={
             <ContributionLink className="whitespace-nowrap rounded text-xs font-medium text-leaf-300 transition-colors hover:text-leaf-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-leaf-400">
               Share your grow data
@@ -357,91 +394,19 @@ async function StrainContent({
             breederSlug={breederSlug}
             strainSlug={strainSlug}
             reviews={reviews}
-            reviewCount={reviewCount}
+            reviewCount={memberReviewCount}
             traits={traitOptions}
           />
         </Suspense>
 
-        <section className="overflow-hidden rounded-xl border border-white/[0.08] bg-ink-900">
-          <div className="border-b border-white/[0.07] px-5 py-4">
-            <h2 className="font-display text-lg font-semibold text-mist-50">
-              Strains Similar to {strain.name}
-            </h2>
-          </div>
-
-          {similar.length > 0 ? (
-            <ul className="divide-y divide-white/[0.06]">
-              {similar.map((candidate) => (
-                <li key={candidate.id}>
-                  <Link
-                    href={strainPath(candidate.breederSlug, candidate.slug)}
-                    className="flex flex-col justify-between gap-2.5 rounded px-5 py-3.5 transition-colors hover:bg-white/[0.03] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-leaf-400 sm:flex-row sm:items-center"
-                  >
-                    <div className="min-w-0">
-                      <span className="text-sm font-semibold text-mist-50">
-                        {candidate.name}
-                      </span>
-                      <p className="mt-0.5 text-xs text-mist-500">
-                        {candidate.breeder}
-                        {candidate.seedType && (
-                          <>
-                            <span aria-hidden="true"> · </span>
-                            <span>{candidate.seedType}</span>
-                          </>
-                        )}
-                        {candidate.rating !== null && (
-                          <>
-                            <span aria-hidden="true"> · </span>
-                            <span className="font-mono tabular-nums">
-                              {candidate.rating.toFixed(1)}/5
-                            </span>
-                          </>
-                        )}
-                      </p>
-
-                      {candidate.notes.length > 0 && (
-                        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                          {candidate.notes.map((note, index) => (
-                            <span
-                              key={`${candidate.id}-${note.label}-${index}`}
-                              className="inline-flex items-center gap-2"
-                            >
-                              {index > 0 && (
-                                <span
-                                  aria-hidden="true"
-                                  className="select-none text-mist-600"
-                                >
-                                  ·
-                                </span>
-                              )}
-                              <span
-                                className={`font-medium ${noteClass(note.tone)}`}
-                              >
-                                {note.label}
-                              </span>
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex shrink-0 items-baseline justify-between gap-1 sm:flex-col sm:items-end sm:justify-center">
-                      <span className="font-mono text-sm font-semibold tabular-nums text-leaf-300">
-                        {candidate.matchPercent}% match
-                      </span>
-                      <span className="text-xs text-mist-600">
-                        View profile
-                      </span>
-                    </div>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="px-5 py-4 text-xs text-mist-500">
-              No similar strains in the catalog yet.
-            </p>
-          )}
+        {/* overflow-clip (not hidden) keeps the rounded corners without creating a
+            scroll container, so the flavor legend can pin to the viewport. */}
+        <section className="overflow-clip rounded-xl border border-white/[0.08] bg-ink-900">
+          <SimilarStrainsPanel
+            strainName={strain.name}
+            similar={similar}
+            reference={referenceSummary}
+          />
 
           <div className="flex flex-col gap-3 border-t border-white/[0.07] bg-ink-950/40 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs text-mist-400 sm:text-sm">

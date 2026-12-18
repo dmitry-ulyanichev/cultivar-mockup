@@ -53,7 +53,7 @@ export async function getCachedStrainTraits(
 
 export async function getCachedSimilarStrains(
   strainId: string,
-  limit = 6
+  limit = 5
 ): Promise<SimilarStrain[]> {
   'use cache';
   cacheLife('hours');

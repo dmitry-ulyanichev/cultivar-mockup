@@ -61,8 +61,8 @@ export const CHART_TITLES: Record<string, string> = {
   effects: 'Effects',
   balance: 'Effects balance',
   ease: 'Grow difficulty',
-  yield: 'Yield per plant',
-  height: 'Plant height',
+  yield: 'Yield per Plant Indoors',
+  height: 'Plant Height Indoors',
   'low-odor': 'Odor level',
 };
 
@@ -175,13 +175,26 @@ export function ComparisonChartStack({ matched, reference, criteria }: Props) {
 
   const durationScale = durationScaleFor(
     sameDurationMeasure
-      ? [matched.durationWeeks, reference?.durationWeeks ?? null]
-      : [matched.durationWeeks]
+      ? [
+          matched.durationWeeks,
+          ...(matched.distributions?.durationWeeks ?? []),
+          reference?.durationWeeks ?? null,
+          ...(reference?.distributions?.durationWeeks ?? []),
+        ]
+      : [matched.durationWeeks, ...(matched.distributions?.durationWeeks ?? [])]
   );
   const referenceDurationScale = durationScaleFor(
     sameDurationMeasure
-      ? [matched.durationWeeks, reference?.durationWeeks ?? null]
-      : [reference?.durationWeeks ?? null]
+      ? [
+          matched.durationWeeks,
+          ...(matched.distributions?.durationWeeks ?? []),
+          reference?.durationWeeks ?? null,
+          ...(reference?.distributions?.durationWeeks ?? []),
+        ]
+      : [
+          reference?.durationWeeks ?? null,
+          ...(reference?.distributions?.durationWeeks ?? []),
+        ]
   );
 
   // Yield and height are stored in one unit for both seed types, so the pair
@@ -189,11 +202,15 @@ export function ComparisonChartStack({ matched, reference, criteria }: Props) {
   // scoring device; the charts keep the catalog's own numbers and say so.
   const yieldScale = metricScaleFor([
     matched.yieldGPlant,
+    ...(matched.distributions?.yieldGPlant ?? []),
     reference?.yieldGPlant ?? null,
+    ...(reference?.distributions?.yieldGPlant ?? []),
   ]);
   const heightScale = metricScaleFor([
     matched.heightCm,
+    ...(matched.distributions?.heightCm ?? []),
     reference?.heightCm ?? null,
+    ...(reference?.distributions?.heightCm ?? []),
   ]);
 
   const byType = new Map(charted.map((criterion) => [criterion.type, criterion]));
@@ -262,14 +279,20 @@ export function ComparisonChartStack({ matched, reference, criteria }: Props) {
         return (
           <div className={reference ? PAIR_GRID_CLASS : 'flex flex-col'}>
             <div className="flex flex-col justify-center gap-2">
-              <BalanceRidgeChart sativaRatio={matched.sativaRatio ?? 50} />
+              <BalanceRidgeChart
+                sativaRatio={matched.sativaRatio ?? 50}
+                samples={matched.distributions?.sativaPercent}
+              />
             </div>
 
             {reference && (
               <div
                 className={`flex flex-col justify-center gap-2 ${PAIR_RIGHT_COL_CLASS}`}
               >
-                <BalanceRidgeChart sativaRatio={reference.sativaRatio ?? 50} />
+                <BalanceRidgeChart
+                  sativaRatio={reference.sativaRatio ?? 50}
+                  samples={reference.distributions?.sativaPercent}
+                />
               </div>
             )}
           </div>
@@ -304,6 +327,7 @@ export function ComparisonChartStack({ matched, reference, criteria }: Props) {
               )}
               <DurationRidgeChart
                 durationWeeks={matched.durationWeeks}
+                samples={matched.distributions?.durationWeeks}
                 measure={durationMeasure(matched.seedType)}
                 accentColor="#34D399"
                 scale={durationScale}
@@ -321,6 +345,7 @@ export function ComparisonChartStack({ matched, reference, criteria }: Props) {
                 )}
                 <DurationRidgeChart
                   durationWeeks={reference.durationWeeks}
+                  samples={reference.distributions?.durationWeeks}
                   measure={durationMeasure(reference.seedType)}
                   accentColor="#60A5FA"
                   scale={referenceDurationScale}
@@ -337,8 +362,9 @@ export function ComparisonChartStack({ matched, reference, criteria }: Props) {
             <div className="flex flex-col justify-center gap-2">
               <GrowMetricRidgeChart
                 value={matched.yieldGPlant}
+                samples={matched.distributions?.yieldGPlant}
                 unit="g/plant"
-                label="Yield per plant"
+                label="Yield per Plant Indoors"
                 accentColor="#34D399"
                 scale={yieldScale}
                 higherIsBetter
@@ -351,8 +377,9 @@ export function ComparisonChartStack({ matched, reference, criteria }: Props) {
               >
                 <GrowMetricRidgeChart
                   value={reference.yieldGPlant}
+                  samples={reference.distributions?.yieldGPlant}
                   unit="g/plant"
-                  label="Yield per plant"
+                  label="Yield per Plant Indoors"
                   accentColor="#60A5FA"
                   scale={yieldScale}
                   higherIsBetter
@@ -368,8 +395,9 @@ export function ComparisonChartStack({ matched, reference, criteria }: Props) {
             <div className="flex flex-col justify-center gap-2">
               <GrowMetricRidgeChart
                 value={matched.heightCm}
+                samples={matched.distributions?.heightCm}
                 unit="cm"
-                label="Plant height"
+                label="Plant Height Indoors"
                 accentColor="#34D399"
                 scale={heightScale}
                 higherIsBetter={false}
@@ -382,8 +410,9 @@ export function ComparisonChartStack({ matched, reference, criteria }: Props) {
               >
                 <GrowMetricRidgeChart
                   value={reference.heightCm}
+                  samples={reference.distributions?.heightCm}
                   unit="cm"
-                  label="Plant height"
+                  label="Plant Height Indoors"
                   accentColor="#60A5FA"
                   scale={heightScale}
                   higherIsBetter={false}
