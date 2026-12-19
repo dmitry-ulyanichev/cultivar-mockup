@@ -154,7 +154,7 @@ function LoginForm() {
         className="min-h-[44px] w-full rounded-lg bg-leaf-400 px-4 py-2.5 text-sm font-semibold text-ink-950 transition-colors hover:bg-leaf-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-leaf-300 disabled:opacity-60"
       >
         {pending ? 'Signing in…' : 'Sign in'}
-      </button>
+Do      </button>
     </form>
   );
 }

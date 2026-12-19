@@ -54,24 +54,40 @@ const titleCase = (value: string) => value[0].toUpperCase() + value.slice(1);
  */
 export const FLAVOR_SWATCHES: Record<string, string> = {
   berries: '#9333EA',
-  caramel: '#C97A40',
-  cheese: '#EA580C',
+  candy: '#FB7185',
+  cheese: '#FACC15',
   chocolate: '#7F4F3E',
   citrus: '#F59E0B',
-  cream: '#F3E5AB',
-  diesel: '#38BDF8',
+  buttery: '#F3E5AB',
+  fuel: '#38BDF8',
   earthy: '#9A5423',
-  flowery: '#D4B8DF',
+  floral: '#D4B8DF',
   fruity: '#F472B6',
   herbs: '#86EFAC',
   mint: '#2DD4BF',
   nutty: '#D6A679',
   pine: '#22A447',
-  pungent: '#65A30D',
+  skunk: '#65A30D',
   sour: '#C4E538',
-  sweet: '#FACC15',
-  tropical: '#FB7185',
+  sweet: '#EA580C',
   woody: '#B46218',
+};
+
+/**
+ * Effect colors, paired with the effect icons. Kept separate from flavor hues
+ * so an effect pill can read its color from the same option list as a flavor.
+ */
+export const EFFECT_SWATCHES: Record<string, string> = {
+  energetic: '#F1DA9A',
+  uplifted: '#D8DA95',
+  creative: '#89E2C4',
+  hungry: '#B1CCE9',
+  sleepy: '#4E5276',
+  relaxed: '#A0C3E8',
+  happy: '#7BE2BD',
+  euphoric: '#D7D987',
+  giggly: '#88D6CC',
+  talkative: '#A3D4DC',
 };
 
 export const FINDER_OPTIONS: Record<TraitType, FinderSpec> = {
@@ -82,15 +98,17 @@ export const FINDER_OPTIONS: Record<TraitType, FinderSpec> = {
     // Ordered by how familiar and appealing the note is, not alphabetically:
     // the first row should read like a menu, not an index.
     values: [
-      'fruity', 'citrus', 'berries', 'tropical', 'earthy',
-      'pine', 'pungent', 'sour', 'diesel', 'sweet',
-      'caramel', 'chocolate', 'woody', 'nutty', 'cheese',
-      'cream', 'flowery', 'herbs', 'mint',
+      'fruity', 'citrus', 'berries', 'earthy',
+      'pine', 'skunk', 'sour', 'fuel', 'sweet',
+      'candy', 'chocolate', 'woody', 'nutty', 'cheese',
+      'buttery', 'floral', 'herbs', 'mint',
     ].map((value) => ({
       value,
       label: titleCase(value),
       color: FLAVOR_SWATCHES[value],
     })),
+    // Old label values kept for bookmarked/shared finder links.
+    aliases: { diesel: 'fuel', flowery: 'floral', pungent: 'skunk', cream: 'buttery', caramel: 'candy' },
   },
   effects: {
     label: 'Effects',
@@ -98,9 +116,13 @@ export const FINDER_OPTIONS: Record<TraitType, FinderSpec> = {
     referenceQuestion: 'What effects did {name} give you?',
     multi: true,
     values: [
-      'energetic', 'uplifted', 'creative', 'hungry', 'sleepy', 'relaxed',
-      'happy', 'euphoric', 'giggly', 'talkative',
-    ].map((value) => ({ value, label: titleCase(value) })),
+      'energetic', 'euphoric', 'uplifted', 'happy', 'creative',
+      'talkative', 'giggly', 'hungry', 'relaxed', 'sleepy',
+    ].map((value) => ({
+      value,
+      label: titleCase(value),
+      color: EFFECT_SWATCHES[value],
+    })),
   },
   // Sits directly after Effects: the two answer the same half of the question
   // ("what does it do"), one by effect and one by where it lands on the

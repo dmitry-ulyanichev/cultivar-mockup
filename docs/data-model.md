@@ -1,7 +1,7 @@
 # StrainYard — Data Model Reference
 
-**Status:** initial schema plus catalog attributes, legacy import, derived catalog aggregates, and opinion-backed chart reads
-**Last updated:** 2026-12-18  
+**Status:** initial schema plus catalog attributes, source-harvest aggregates, derived catalog summaries, and opinion-backed chart reads
+**Last updated:** 2026-12-19
 **Executable schema:** [`db/migrations/0001_init.sql`](../db/migrations/0001_init.sql), with later migrations applied in order
 
 This document explains intent, invariants, and retention. Column types live in the SQL file.
@@ -15,7 +15,7 @@ This document explains intent, invariants, and retention. Column types live in t
 - Canonical trait keys are language-neutral: `flavor:mint`, `effect:relaxed`, `side_effect:anxiety`, `use:sleep`.
 - Soft deletion uses `deleted_at`. Administrative takedowns use `status = 'hidden'`.
 - Metric units are canonical. Imperial columns are generated.
-- Catalog tables (`breeders`, `strains`, `strain_traits`) carry the scalar summaries and trait weights the finder scores. The catalog is populated from the GrowDiaries source database by the standalone importer (`../../strainyard-importer`); harvest rows become legacy opinions and the catalog aggregates are derived from approved legacy and user opinions by `refresh_strain_aggregates(strain_id)`. Distribution tables are not stored: the profile and finder ridge charts read the individual approved measurements from `strain_opinions` at request time and fall back to a synthetic spread only when there are too few samples.
+- Catalog tables (`breeders`, `strains`, `strain_traits`, plus `strain_source_stats`) carry the scalar summaries and trait weights the finder scores. The catalog is populated from the GrowDiaries source database by the standalone importer (`../../strainyard-importer`); source harvests become per-strain arrays/counts in `strain_source_stats` (not opinion rows). `refresh_strain_aggregates(strain_id)` derives the catalog columns and `strain_traits` from `strain_source_stats` plus approved `origin = 'user'` opinions with equal weight. Chart distributions read approved user opinions and source-stats arrays at request time and fall back to a synthetic spread only when there are too few samples.
 
 ---
 
@@ -27,6 +27,7 @@ erDiagram
   profiles ||--o{ sessions : has
   profiles ||--o{ strain_opinions : writes
   strains ||--o{ strain_opinions : receives
+  strains ||--o| strain_source_stats : summarizes
   strain_opinions ||--o{ opinion_traits : has
   strain_opinions ||--o{ opinion_media : has
   strain_opinions ||--o{ opinion_replies : has
@@ -97,19 +98,18 @@ Per-profile, per-category priority (flavor, effects, grow, etc.). This is where 
 ## Opinions
 
 ### `strain_opinions`
-One editable opinion per user per strain; many legacy/imported rows per strain are allowed.
+One editable opinion per user per strain. This table holds user-generated content only; source harvests are never inserted here (they live in `strain_source_stats` as aggregate inputs).
 
-Fields cover rating, review text, perceived and preferred sativa balance, environment, grow difficulty, odor, cycle/flower days, outdoor harvest timing, height, yield, outdoor region/elevation, moderation status, and content version. Imported source rows keep their grower name in `source_author` and their source identifier in `source_ref`; they have `origin = 'legacy'`, `status = 'approved'`, and no profile.
+Fields cover rating, review text, perceived and preferred sativa balance, environment, grow difficulty, odor, cycle/flower days, outdoor harvest timing, height, yield, outdoor region/elevation, moderation status, and content version. The schema retains the `origin` enum (`user`, `legacy`, `import`) and `source_ref` for compatibility/future migrations, but the app and importer currently write only `origin = 'user'` rows.
 
-Public community reviews are the approved, non-deleted `origin = 'user'` rows. Imported legacy rows feed catalog aggregates and chart distributions but are not rendered in the reviews section. The profile headline buckets all approved opinions (legacy and user) into `5+`, `10+`, `20+`, `50+`, `100+`, or `500+ reviews`; the reviews-section count reflects the visible member reviews.
+Public community reviews are the approved, non-deleted `origin = 'user'` rows. The profile headline buckets `harvest_count` plus approved user opinions into `5+`, `10+`, `20+`, `50+`, `100+`, or `500+ reviews`; the reviews-section count reflects visible member reviews only.
 
 Invariants:
 
-- `origin = 'user'` requires `profile_id`; `origin = 'legacy'` rows are source-imported harvests with `profile_id` null.
+- `origin = 'user'` requires `profile_id`.
 - Unique `(profile_id, strain_id)` where `profile_id` is not null and not deleted.
-- One imported source row per target strain and source reference: unique `(strain_id, source_ref)` where `source_ref` is not null (`source_ref = diary_url`). Imported rows are updated in place; rows absent from a sync snapshot are soft-deleted (`deleted_at`).
-- Ratings are stored on a 1–5 scale; an imported 0–10 rating is normalized as `rating = rating_raw / 2` (rounded to one decimal), preserving `rating_raw` and `rating_scale = 10`. Constraints accept 0.5–5 so a 1/10 source rating can be represented.
-- Approved legacy and user opinions carry equal weight in catalog aggregates; the importer never reads or modifies `origin = 'user'` rows.
+- Ratings on user opinions are stored on a 1–5 scale; constraints accept 0.5–5. Source 0–10 ratings are normalized to 1–5 before entering `strain_source_stats.rating_values`.
+- Approved user opinions carry the same weight as each source harvest value in `strain_source_stats`; the importer never reads or modifies `strain_opinions`.
 - `sativa_preferred_pct = sativa_perceived_pct` means "just right"; null means unanswered.
 - `region_id` is only set for outdoor or greenhouse grows.
 - `harvest_month` is 1–12 and `harvest_week` is 1–5; they are either both set or both null. Compare climates in hemisphere-normalized terms, since a southern outdoor harvest falls in March–April.
@@ -118,7 +118,7 @@ Invariants:
 ### `opinion_traits`
 Multi-valued traits with `sentiment` (`liked`, `disliked`, `experienced`). Canonical keys only. No per-trait source or confidence in the first release.
 
-Imported harvests map positive effects to `effect:<label>` (`liked`), taste labels to `flavor:<label>` (`liked`), and negative effects to `side_effect:<label>` (`disliked`), using slugified language-neutral labels.
+Source harvests map positive effects to `effect:<label>` weights and taste labels to `flavor:<label>` weights in `strain_source_stats.trait_counts`; negative `side_effect:*` labels are currently parsed but not persisted. Taste labels are normalized by the importer to the catalog flavor vocabulary before storage — see the mapping table in [`strainyard-importer/README.md`](../../strainyard-importer/README.md#source-harvest--strain_source_stats-mapping).
 
 ### `opinion_media`
 Photos/videos attached to an opinion. Includes grow `stage`, video poster/duration, moderation status, and like count.
@@ -189,19 +189,28 @@ The scored catalog. `breeders` carries a short uppercase `code` (2–6 character
 
 `strains` is keyed to a breeder and uniquely addressed by `(breeder_id, slug)`, so the public URL is `/strain/<breeder-slug>/<strain-slug>`; the former global slug and `legacy_id` columns were removed for the source-backed catalog. It carries the scalars ranking uses: `seed_type`, `sativa_ratio`, `rating`, `popularity_views`, `trending_score`, `odor_level`, `ease_easy/medium/hard`, `duration_weeks`, `height_cm`, `yield_indoor_g_m2`, `yield_outdoor_g_plant`, and `tags`.
 
-The derived catalog columns are refreshed by `refresh_strain_aggregates(strain_id)` over approved, non-deleted opinions (legacy and user equally weighted); migration `0010_indoor_height.sql` restricts `height_cm` to rows not marked `environment = 'outdoor'`. It is called by the importer for affected strains and by review approval. `seed_type` comes from the source; `short_note`, `tags`, `popularity_views`, and `trending_score` remain from the original mockup schema and are not populated by the importer yet (defaults/empty).
+The derived catalog columns are refreshed by `refresh_strain_aggregates(strain_id)` from `strain_source_stats` plus approved, non-deleted `origin = 'user'` opinions with equal per-value weight; migration `0010_indoor_height.sql` restricts `height_cm` to rows/values not marked `outdoor`, and the source stats arrays already exclude outdoor heights. It is called by the importer for affected strains and by review approval. `seed_type` comes from the source; `short_note`, `tags`, `popularity_views`, and `trending_score` remain from the original mockup schema and are not populated by the importer yet (defaults/empty).
+
+### `strain_source_stats`
+One row per target strain populated by the standalone importer from all source harvests of a qualifying strain. It is compact source-side aggregate input, not an opinion table:
+
+- `source_strain_id` (unique), `criteria_version`, `harvest_count`, `synced_at`.
+- Value arrays, one entry per harvest observation: `rating_values` (1–5), `sativa_values`, `ease_values`, `odor_values`, `duration_values` (weeks on the strain's seed-type clock), `height_values` (non-outdoor), `yield_indoor_m2_values`, `yield_indoor_plant_values`, `yield_plant_values`.
+- `trait_counts` JSONB mapping canonical `flavor:*`/`effect:*` keys to harvest mention weights. Taste labels are normalized to the catalog flavor vocabulary by the importer before they land here: source-only labels are renamed or converted into canonical flavors, so flavor values may be fractional (`Cream`, `Caramel`, `Tropical`). `flavor:cream`, `flavor:caramel`, and `flavor:tropical` never appear in this column or in `strain_traits`.
+
+The importer upserts a row only when its mapped values change; rows for strains that no longer qualify are deleted and their aggregate recomputed from user opinions only. The value arrays also supply source-side samples to `lib/strain-distributions.ts` for ridge charts without storing harvest rows as opinions.
 
 Field-level caveats that matter for correctness:
 
 - **`duration_weeks` has two meanings.** It is seed-to-harvest for autoflowers and flowering time only for photoperiods. Code that compares speed across seed types must convert through `weeksToHarvest` (see `docs/decisions.md` §5.4).
 - **Ease is a split, not a score.** `ease_easy`, `ease_medium`, and `ease_hard` are grower shares that sum to 100; ranking weighs the easy share against the hard share rather than picking one number.
-- **Indoor height.** `height_cm` is the median over approved opinions not marked `outdoor`; the Plant Height Indoors chart uses that scope for both its summary and ridge samples.
-- **Indoor yield chart.** `yield_outdoor_g_plant` remains the all-approved per-plant yield summary used for ranking and notes, while the Yield per Plant Indoors chart and candidate summaries derive their value and samples at read time from approved `environment = 'indoor'` opinions only.
-- **Balance consensus.** `sativa_ratio` is stored as the average of approved `sativa_perceived_pct` values, while the app derives the displayed balance and finder summary from a Huber-weighted consensus over those samples (`lib/finder/balance.ts`), which limits the pull of outlier votes.
-- **Chart samples.** Ridge charts read individual approved `strain_opinions` measurements (`sativa_perceived_pct`, `cycle_days`/`flower_days`, `mature_height_cm`, `yield_g_per_plant`) through `lib/strain-distributions.ts` and fall back to a synthetic spread when there are too few samples; the catalog itself still stores only scalar summaries.
+- **Indoor height.** `height_cm` is the median over source non-outdoor heights and approved user opinions not marked `outdoor`; the Plant Height Indoors chart uses that scope for both its summary and ridge samples.
+- **Indoor yield chart.** `yield_outdoor_g_plant` remains the all-approved per-plant yield summary (source `yield_plant_values` + user opinions) used for ranking and notes, while the Yield per Plant Indoors chart and candidate summaries derive their value and samples from indoor values only (source `yield_indoor_plant_values` + approved indoor user opinions).
+- **Balance consensus.** `sativa_ratio` is stored as the average of source + approved user `sativa_perceived_pct` values, while the app derives the displayed balance and finder summary from a Huber-weighted consensus over those samples (`lib/finder/balance.ts`), which limits the pull of outlier votes.
+- **Chart samples.** Ridge charts read individual measurements from approved user opinions (`sativa_perceived_pct`, `cycle_days`/`flower_days`, `mature_height_cm`, `yield_g_per_plant`) and from `strain_source_stats` arrays through `lib/strain-distributions.ts`, falling back to a synthetic spread when there are too few samples.
 
 ### `strain_traits`
-Flavor and effect weights using the same canonical keys as user opinions (`flavor:berries`, `effect:relaxed`), so catalog data and opinion data are queried identically. One key convention for both is the point. `refresh_strain_aggregates` rebuilds a strain's rows from distinct approved-opinion trait mentions (sentiment `liked` or `experienced`).
+Flavor and effect weights using the same canonical keys as user opinions (`flavor:berries`, `effect:relaxed`), so catalog data and opinion data are queried identically. One key convention for both is the point. `refresh_strain_aggregates` rebuilds a strain's rows by summing `strain_source_stats.trait_counts` and distinct approved user-opinion trait mentions (sentiment `liked` or `experienced`) for `flavor:*` and `effect:*` keys. Because the importer normalizes taste labels on the way in, the table holds only the 18 catalog flavors and the finder's flavor options match it exactly.
 
 ### `curated_lists` / `curated_list_items`
 The mockup's carousels ("Most Viewed," "Trending," "Purple Strains") are editorial lists. A list row stores its editorial identity (`slug`, `kind`, `sort_mode`) and its source-language text; other locales live in `content_translations`, not as parallel columns. A list is one entity with a stable slug shared across locales, so links work in every language.
@@ -248,7 +257,7 @@ Raw partitions are dropped only after their snapshot commits.
 ## Core invariants
 
 1. A guest never owns an opinion row. Drafts are promoted on review submission.
-2. An opinion belongs to exactly one profile and one strain; user opinions are unique per pair, while legacy imported opinions are unique per `(strain_id, source_ref)`.
+2. An opinion belongs to exactly one profile and one strain; user opinions are unique per pair. Source harvests are not opinions and live in `strain_source_stats`.
 3. A like targets exactly one object.
 4. Replies never exceed depth 2.
 5. A principal ranking is unique per owner.
@@ -259,7 +268,7 @@ Raw partitions are dropped only after their snapshot commits.
 10. Projections are durable; raw events are not.
 11. Ease shares (`ease_easy` + `ease_medium` + `ease_hard`) sum to 100 when present.
 12. A breeder `code` is unique and 2–6 uppercase characters.
-13. Imported legacy opinions carry `origin = 'legacy'`, `status = 'approved'`, a non-null `source_ref`, and no profile; the importer updates only `origin = 'legacy'`.
-14. Approved legacy and user opinions carry equal weight in catalog aggregates; anything that changes the approved-opinion set for a strain refreshes its aggregates.
-15. Public community reviews return only approved, non-deleted `origin = 'user'` opinions; legacy rows remain inputs to aggregates and charts.
-16. `strains.height_cm` is derived from approved non-outdoor opinions, while the Yield per Plant Indoors chart reads indoor-only approved opinions at draw time.
+13. `strain_opinions` holds user-generated content only; source harvests live in `strain_source_stats` (one row per target strain, unique `source_strain_id`).
+14. Source harvest values and approved user opinions carry equal per-value weight in catalog aggregates; anything that changes either source stats or the approved user-opinion set refreshes the strain's aggregates.
+15. Public community reviews return only approved, non-deleted `origin = 'user'` opinions; source harvests feed aggregates/charts but are never rendered as reviews.
+16. `strains.height_cm` is derived from non-outdoor source heights and non-outdoor approved user opinions, while the Yield per Plant Indoors chart reads indoor-only source and user values.

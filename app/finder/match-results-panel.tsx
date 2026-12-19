@@ -17,6 +17,7 @@ import {
 } from './charts/comparison-chart-stack';
 import { ListViewIcon, TraitViewIcon } from './chart-icons';
 import { MatchTileView } from './match-tile-view';
+import { RowHighlights } from './row-highlights';
 
 /**
  * Ranked matches, docked to the right of the finder once there are live
@@ -38,42 +39,6 @@ interface Props {
 
 /** Match tiles added per Load more click (keeps the two-column rows even). */
 const TILE_PAGE_SIZE = 4;
-
-function TrendingUpIcon({ className = '' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <path d="M3 17l6-6 4 4 7-7" />
-      <path d="M14 8h6v6" />
-    </svg>
-  );
-}
-
-function TrendingDownIcon({ className = '' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <path d="M3 7l6 6 4-4 7 7" />
-      <path d="M14 16h6V10" />
-    </svg>
-  );
-}
 
 function ArrowUpRightIcon({ className = '' }: { className?: string }) {
   return (
@@ -377,7 +342,7 @@ export function MatchResultsPanel({
                 className={isExpanded ? 'bg-leaf-400/[0.04]' : undefined}
               >
                 <div
-                  className={`flex items-center justify-between gap-3 px-4 py-3 sm:px-5 ${
+                  className={`flex items-center justify-between gap-3 px-4 py-3.5 sm:px-5 ${
                     pinHeading
                       ? 'sticky top-0 z-20 bg-[#172125] shadow-[0_10px_18px_-14px_rgba(0,0,0,0.9)]'
                       : ''
@@ -393,69 +358,39 @@ export function MatchResultsPanel({
                       selectRow(match.strainId, isExpanded);
                     }}
                     aria-expanded={hasChartedCriteria ? isExpanded : undefined}
-                    className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded text-left"
+                    className="grid min-w-0 flex-1 grid-cols-[1.25rem_minmax(0,1fr)_5.5rem] items-center gap-x-3 gap-y-2 rounded text-left sm:grid-cols-[1.25rem_13rem_minmax(0,1fr)_5.5rem]"
                   >
-                    <div className="flex min-w-0 items-start gap-3">
-                      <span className="w-5 shrink-0 pt-0.5 font-mono text-xs tabular-nums text-mist-600">
-                        #{index + 1}
+                    <span className="col-start-1 row-start-1 self-start pt-0.5 font-mono text-xs tabular-nums text-mist-600">
+                      #{index + 1}
+                    </span>
+                    <div className="col-start-2 row-start-1 min-w-0">
+                      <span
+                        className={`block truncate text-sm font-semibold ${
+                          isExpanded ? 'text-leaf-300' : 'text-mist-50'
+                        }`}
+                      >
+                        {match.name}
                       </span>
-                      <div className="min-w-0">
-                        <span
-                          className={`block truncate text-sm font-semibold ${
-                            isExpanded ? 'text-leaf-300' : 'text-mist-50'
-                          }`}
-                        >
-                          {match.name}
-                        </span>
-                        <div className="mt-0.5 flex min-w-0 items-center gap-2.5 text-xs text-mist-500">
-                          <span className="truncate">{match.breeder}</span>
-                          {balanceLabel && (
-                            <span className="shrink-0 text-mist-300">
-                              {balanceLabel}
-                            </span>
-                          )}
-                        </div>
-
-                        {/* How this strain differs, from the mockup's row
-                            highlights. Hidden while expanded, where the charts
-                            show the same information in detail. */}
-                        {!isExpanded && rowHighlights.length > 0 && (
-                          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                            {rowHighlights.map((highlight, highlightIndex) => (
-                              <span
-                                key={highlight.label}
-                                className="inline-flex items-center gap-1"
-                              >
-                                {highlightIndex > 0 && (
-                                  <span
-                                    aria-hidden="true"
-                                    className="select-none text-mist-600"
-                                  >
-                                    ·
-                                  </span>
-                                )}
-                                <span
-                                  className={`inline-flex items-center gap-1 whitespace-nowrap font-medium ${
-                                    highlight.tone === 'positive'
-                                      ? 'text-leaf-300'
-                                      : 'text-rose-300/90'
-                                  }`}
-                                >
-                                  {highlight.tone === 'positive' ? (
-                                    <TrendingUpIcon className="h-3 w-3 shrink-0" />
-                                  ) : (
-                                    <TrendingDownIcon className="h-3 w-3 shrink-0" />
-                                  )}
-                                  {highlight.label}
-                                </span>
-                              </span>
-                            ))}
-                          </div>
+                      <div className="mt-1 flex min-w-0 items-center gap-2.5 text-xs text-mist-500">
+                        <span className="truncate">{match.breeder}</span>
+                        {balanceLabel && (
+                          <span className="shrink-0 text-mist-300">
+                            {balanceLabel}
+                          </span>
                         )}
                       </div>
                     </div>
 
-                    <span className="shrink-0 whitespace-nowrap font-mono text-sm font-semibold tabular-nums text-leaf-300">
+                    {/* How this strain differs, from the mockup's row
+                        highlights. Hidden while expanded, where the charts
+                        show the same information in detail. */}
+                    {!isExpanded && rowHighlights.length > 0 && (
+                      <div className="col-span-2 col-start-2 row-start-2 min-w-0 sm:col-span-1 sm:col-start-3 sm:row-start-1 sm:self-center">
+                        <RowHighlights highlights={rowHighlights} />
+                      </div>
+                    )}
+
+                    <span className="col-start-3 row-start-1 justify-self-end whitespace-nowrap font-mono text-sm font-semibold tabular-nums text-leaf-300 sm:col-start-4 sm:row-start-1">
                       {match.matchPercent}% match
                     </span>
                   </button>

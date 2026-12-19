@@ -1,5 +1,17 @@
 @import "tailwindcss";
 
+@keyframes halo-pulse {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.75;
+  }
+  70%,
+  100% {
+    transform: scale(1.32);
+    opacity: 0;
+  }
+}
+
 @theme {
   --color-ink-950: #0d0f12;
   --color-ink-900: #12151a;

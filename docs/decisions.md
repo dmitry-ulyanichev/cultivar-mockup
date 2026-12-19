@@ -96,16 +96,16 @@ keeping the public identity pseudonymous and the data collected minimal.
 **Decided**
 
 - One editable opinion per user per strain. Edits create a new content version and re-enter moderation.
-- `origin` is `user`, `legacy`, or `import`. Detailed source is retained in `source_ref` for audit, licensing, and takedowns.
-- Source-imported GrowDiaries harvests use `origin = 'legacy'`, `status = 'approved'`, `source_ref = diary_url`, and `source_author = grower`; they have no profile. Approved legacy and user opinions carry equal weight in catalog aggregates. Imported rows are updated/tombstoned in place by the importer, while `origin = 'user'` rows are never read or modified by the importer. Public community reviews return only approved `origin = 'user'` rows; legacy rows remain aggregate and chart inputs and are not rendered as reviews.
-- The profile headline review count buckets all approved opinions (legacy and user) into `5+`, `10+`, `20+`, `50+`, `100+`, or `500+ reviews`; the reviews section count reflects only visible member reviews.
-- Legacy and imported rows are normalized on insert (ratings, units, dates) and become normal dataset rows.
-- Ratings are canonical on a 1–5 scale. A source 0–10 rating is stored as `rating = rating_raw / 2` (one decimal) with `rating_raw` preserved and `rating_scale = 10`, so the UI continues to render 1–5 stars and averages such as 4.6/5.
-- Catalog aggregates on `strains` and `strain_traits` are derived from approved opinions by one function, `refresh_strain_aggregates(strain_id)`. It runs when the importer finishes a delta for affected strains and when a review is approved; any later edit/takedown/restore path that changes the approved-opinion set must call it too. The `height_cm` aggregate excludes opinions marked `outdoor` (migration `0010`); other charts derive their distributions at read time from approved opinions (see §5.6).
+- `origin` is `user`, `legacy`, or `import` in the schema enum for compatibility and future migrations; `strain_opinions` currently holds user-generated content only (`origin = 'user'`).
+- Source-imported GrowDiaries harvests are never stored as `strain_opinions`. The importer writes compact per-strain aggregate inputs into `strain_source_stats`: normalized value arrays (`rating_values`, `sativa_values`, `ease_values`, `odor_values`, `duration_values`, `height_values`, `yield_indoor_m2_values`, `yield_indoor_plant_values`, `yield_plant_values`), `trait_counts`, `harvest_count`, `source_strain_id`, and `criteria_version`. Source harvest values and approved user opinions carry equal per-value weight in catalog aggregates. The importer never reads or modifies `strain_opinions`; public community reviews return only approved, non-deleted `origin = 'user'` rows.
+- The profile headline review-count buckets combine source `harvest_count` with approved user reviews into `5+`, `10+`, `20+`, `50+`, `100+`, or `500+ reviews`; the reviews-section count reflects visible member reviews only.
+- Ratings are canonical on a 1–5 scale. A source 0–10 rating is normalized as `raw / 2` (rounded to one decimal) before entering `strain_source_stats.rating_values`, so the UI continues to render 1–5 stars and averages such as 4.6/5.
+- Catalog aggregates on `strains` and `strain_traits` are derived from `strain_source_stats` plus approved user opinions by one function, `refresh_strain_aggregates(strain_id)`. It runs when the importer finishes a delta for affected strains and when a review is approved; any later edit/takedown/restore path that changes the approved-opinion set must call it too. `height_cm` excludes outdoor source heights and outdoor user opinions (migration `0010`); chart distributions read approved user opinions and `strain_source_stats` arrays at read time (see §5.6).
+- Source taste labels are normalized to the catalog flavor vocabulary in the importer, before `strain_source_stats.trait_counts` is written. One-to-one renames are `Diesel` → `flavor:fuel`, `Flowery` → `flavor:floral`, and `Pungent` → `flavor:skunk`. `Cream` becomes `flavor:buttery` plus expected 0.5 `flavor:sweet` per mention. `Caramel` becomes expected 0.7 `flavor:candy` plus 0.3 `flavor:sweet` and 0.3 `flavor:buttery` per mention (the 30% sweet + buttery branch turns one mention into two, so caramel raises total flavor weight by 0.3 per mention). `Tropical` is not a catalog flavor: per strain, its mentions are spread deterministically over fruity/sweet/citrus/berries as `p_t = (prior_t * K + w_t) / (K + sum_j w_j)`, where `w_t` is the strain's own mention count on target `t`, `K = 4`, and the prior is 55/25/15/5. All conversions store expected values rather than sampling, keeping syncs deterministic and idempotent; converted weights may be fractional. Non-catalog flavor labels (`flavor:tropical`, `flavor:cream`, `flavor:caramel`) never reach `strain_source_stats`, `strain_traits`, `opinion_traits`, or the finder.
 - `status` lifecycle: `draft → pending → approved | rejected`, with `hidden` as an administrative takedown. Author deletion uses `deleted_at`.
 - Reviews are public. There is no user-controlled private/public toggle.
 - Multi-valued traits (flavors, effects, side effects, reported uses) live in `opinion_traits`, keyed by canonical language-neutral IDs such as `flavor:mint`, `effect:relaxed`, `side_effect:anxiety`, `use:sleep`.
-- `opinion_traits` does not carry per-trait source or confidence for now. The opinion-level `origin` is sufficient because finder drafts are separate and only promoted after confirmation, legacy data is normalized on insert, and traits are not AI-extracted from body text.
+- `opinion_traits` does not carry per-trait source or confidence for now. User opinions store trait keys in `opinion_traits`; source-harvest trait mentions are aggregated as counts in `strain_source_stats.trait_counts`. Traits are not AI-extracted from body text.
 - Canonical metric units are stored; imperial values are generated columns. Input in imperial is converted on write.
 - Sativa balance stores two numbers: `sativa_perceived_pct` and `sativa_preferred_pct`. Preferred equal to perceived means "just right"; null means unanswered.
 - Media is a child of the opinion, has its own moderation status, and stores a grow `stage`.
@@ -188,7 +188,7 @@ keeping the public identity pseudonymous and the data collected minimal.
 
 **Decided**
 
-- Ridge charts draw their distributions from individual approved `strain_opinions` measurements at read time, falling back to a mockup-style synthetic spread only when there are too few samples. This applies to balance (perceived sativa percentage), duration (cycle/flower days on the strain's own clock), yield, and height. Hover copy says "Rarely reported" when the density is sparse.
+- Ridge charts draw their distributions from individual grower measurements at read time: approved user opinions (`strain_opinions`) plus source-harvest value arrays in `strain_source_stats`, falling back to a mockup-style synthetic spread only when there are too few samples. This applies to balance (perceived sativa percentage), duration (cycle/flower days on the strain's own clock), yield, and height. Hover copy says "Rarely reported" when the density is sparse.
 - Sativa/indica balance uses the mockup's Huber-weighted consensus over approved perceived-balance votes rather than a raw average. That consensus drives the balance ridge pin and summary, the plain-language labels (`Indica-dominant`, `Sativa-dominant`, `Balanced hybrid`) in the profile header, Similar Strains, and Ranked Matches, and the finder's candidate balance/similarity inputs. Rating stars are replaced by the balance label in the Similar Strains and Ranked Matches rows.
 - Flavor pies fold notes below 3% into `Other` when two or more minor notes exist; a single minor note stays named. `Other` is not shown in the legend column; its breakdown is listed below the pie and hovering or focusing that line highlights the `Other` slice. In the chart-by-chart comparison view, the shared flavor labels pin to the top of the viewport while scrolling. The profile pie is sized and centered to align with the effects radar.
 - The profile's "Strains Similar to …" section is capped at five similar strains; together with the profile strain as the "This strain" reference, the comparison view has six tiles in an even grid. It uses the same list/chart-by-chart switcher as Ranked Matches, while list rows keep the semantic comparison notes and profile links.
@@ -196,7 +196,24 @@ keeping the public identity pseudonymous and the data collected minimal.
 
 **Why:** the catalog keeps scalar summaries for ranking, but individual grower reports carry the texture that makes ridges honest and useful; Huber weighting keeps outlier balance votes from skewing a consensus, and the shared chart/view vocabulary keeps profile and finder comparisons consistent.
 
-### 5.7 Avoid-constraint warnings
+### 5.7 Trait icons, colors, and highlight badges
+
+**Decided**
+
+- Finder flavor and effect pills (and the flying pill animation) use inline SVG glyphs from `app/finder/flavor-icons.tsx` and `app/finder/effect-icons.tsx`, not an icon dependency. Both sets share the 24 × 24 grid, 1.8 rounded stroke, and `currentColor` used by the chart icons. Flavor glyphs keep their chart swatch color in the pills; effects use their own `EFFECT_SWATCHES` palette.
+- Effects are shown in the finder in this order: Energetic, Euphoric, Uplifted, Happy, Creative, Talkative, Giggly, Hungry, Relaxed, Sleepy. The radar chart's semantic `EFFECT_CLOCK_ORDER` is independent and unchanged.
+- `cheese` and `sweet` swatches are swapped (`cheese` is yellow `#FACC15`, `sweet` is orange `#EA580C`) in both `FLAVOR_SWATCHES` and `FLAVOR_COLORS`. The palette lists the 18 canonical catalog flavors; old URL aliases (`diesel`, `flowery`, `pungent`, `cream`, `caramel`) still resolve to their current keys.
+- Collapsed Ranked Matches rows replace the visible highlight strings ("Strong Fruity", "Less Fuel", "No Fuel", "Easier to grow", etc.) with icon badges to the right of the strain name/breeder/balance block, vertically centred and starting at the same grid column in every row. The glyph inside each circle is neutral grey; the ring carries the direction:
+  - solid pulsing leaf ring: strong or above-reference presence;
+  - thin static leaf ring: moderate note ("Citrus notes");
+  - solid pulsing rose ring: low or below-reference;
+  - weaker grey solid ring with a full diagonal strike: absent ("No Fuel").
+  Tooltips and `aria-label` expose the original label. Icons are grouped effects first, then flavors, then other traits, with a low-key divider between groups, and ordered strong → moderate → weaker → none within each group.
+- The profile page's Similar Strains list reuses the same `HighlightBadge` treatment and aligned grid: comparison notes map to chart/trait glyphs in grey, positive notes get the pulsing leaf ring, negative notes the pulsing rose ring, neutral notes a thin static grey ring, and tooltips show the note text. Notes are ordered positive → neutral → negative.
+
+**Why:** glyphs make the difference between a strain and the request scannable without reading a label, while keeping each glyph grey lets the ring colour carry strength/deficiency. A fixed start column stops rows from jittering as names and notes change length; reusing one badge on both surfaces keeps the finder and profile vocabulary identical.
+
+### 5.8 Avoid-constraint warnings
 
 **Decided (unbuilt)**
 
@@ -303,14 +320,14 @@ keeping the public identity pseudonymous and the data collected minimal.
 
 **Decided**
 
-- The GrowDiaries source database is the sole source for `breeders`, `strains`, and legacy harvest rows. The mockup catalog seed script was removed; local `db:reset` leaves the catalog empty until the importer runs.
+- The GrowDiaries source database is the sole source for `breeders`, `strains`, and source-side catalog statistics (`strain_source_stats`). The mockup catalog seed script was removed; local `db:reset` leaves the catalog empty until the importer runs.
 - A strain is identified by its breeder and strain slugs: `(breeder_id, slug)` is unique and the public route is `/strain/<breeder-slug>/<strain-slug>`. The former mockup-only `legacy_id`, global strain slug uniqueness, and `genetics_type` columns were dropped. Breeder codes are generated by a target trigger from the breeder name when not supplied.
 - The importer lives in its own repository (`../strainyard-importer`) so source credentials and the scheduled batch process stay outside the Next.js app. Target schema/migrations remain owned by StrainYard; the importer depends on them.
 - Source selection reads `strain_analysis_readiness` in a single `REPEATABLE READ READ ONLY` transaction. Strains qualify at `analysis_ready` (at least five qualifying harvests under the source's active `qualify.*` settings; the active `criteria_version` is logged). Once a strain qualifies, **all** of its harvests are imported, not only qualifying ones.
-- The sync writes the delta in one target transaction with an advisory lock, upserts breeders/strains by natural key, maps source harvests to `origin = 'legacy'` opinions keyed by `(strain_id, source_ref)`, tombstones legacy opinions absent from the snapshot, and refreshes aggregates for affected strains. It never touches `origin = 'user'` opinions.
+- The sync writes the delta in one target transaction with an advisory lock: it upserts breeders/strains by natural key, upserts one `strain_source_stats` row per qualifying strain only when its mapped arrays/counts changed, deletes stats for strains that no longer qualify, and refreshes aggregates for affected strains. It never reads or writes `strain_opinions`, so user-generated content is untouched.
 - Local runs reach the VPS source DB through the scraper repo's SSH tunnel (port 5433) and run as a CLI (`npm run sync`, `--dry-run`) or via OS scheduling (`scripts/sync.sh`, launchd at local midnight). Production points `SOURCE_DATABASE_URL` at the source database directly and should use a dedicated SELECT-only role.
 
-**Why:** one database remains the catalog source of truth, source access is isolated from the web app, and equal-weight legacy/user opinions feed the same aggregates without the importer risking UGC.
+**Why:** one database remains the catalog source of truth, source access is isolated from the web app, `strain_opinions` stays unambiguously user-generated, and per-strain source stats give exact aggregates/chart distributions without storing hundreds of fake opinion rows.
 
 ---
 

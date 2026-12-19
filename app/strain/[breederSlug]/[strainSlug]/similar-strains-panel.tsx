@@ -1,16 +1,32 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ComponentType } from 'react';
 import Link from 'next/link';
 import type { Criterion } from '@/lib/finder/scoring';
 import type {
   FinderMatchRow,
   FinderStrainSummary,
 } from '@/lib/finder/types';
-import type { SimilarStrain } from '@/lib/strain-similar';
+import type {
+  SimilarStrain,
+  SimilarStrainNote,
+} from '@/lib/strain-similar';
 import { getBalanceLabel } from '@/lib/strain-display';
 import { strainPath } from '@/lib/strain-url';
-import { ListViewIcon, TraitViewIcon } from '@/app/finder/chart-icons';
+import {
+  BalanceViewIcon,
+  DurationViewIcon,
+  EaseViewIcon,
+  HeightViewIcon,
+  ListViewIcon,
+  LowOdorViewIcon,
+  TraitViewIcon,
+  YieldViewIcon,
+} from '@/app/finder/chart-icons';
+import {
+  HighlightBadge,
+  type HighlightPresence,
+} from '@/app/finder/row-highlights';
 import { MatchTileView } from '@/app/finder/match-tile-view';
 import {
   CHARTED_TRAITS,
@@ -33,15 +49,146 @@ interface Props {
 
 const EMPTY_CRITERIA: Criterion[] = [];
 
-function noteClass(tone: SimilarStrain['notes'][number]['tone']): string {
-  switch (tone) {
-    case 'positive':
-      return 'text-leaf-300';
-    case 'negative':
-      return 'text-rose-300/90';
-    case 'neutral':
-      return 'text-mist-500';
-  }
+function StarIcon({ className = '' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="m12 2.5 2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9L12 2.5Z" />
+    </svg>
+  );
+}
+
+function EyeIcon({ className = '' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M2.8 12S6.2 5.8 12 5.8 21.2 12 21.2 12 17.8 18.2 12 18.2 2.8 12 2.8 12Z" />
+      <circle cx="12" cy="12" r="2.6" />
+    </svg>
+  );
+}
+
+function SeedIcon({ className = '' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M16.7 3.9c3.1 3.1 2.4 8.4-1.6 11-3.4 2.2-6.9 1.7-8.3 1.2-.5-1.4-1-4.9 1.2-8.3 2.6-4 7.9-4.7 11-3.9Z" />
+      <path d="M4.5 19.5c2.7-4.4 6.2-7.6 10.8-9.6" />
+    </svg>
+  );
+}
+
+function SunIcon({ className = '' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <circle cx="12" cy="12" r="4.2" />
+      <path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7" />
+    </svg>
+  );
+}
+
+function InfoIcon({ className = '' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 11v5.5" />
+      <circle cx="12" cy="7.8" r=".8" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+const NOTE_ICONS: Record<string, ComponentType<{ className?: string }>> = {
+  'More Sativa-like': BalanceViewIcon,
+  'More Indica-like': BalanceViewIcon,
+  Autoflower: SeedIcon,
+  Photoperiod: SunIcon,
+  'Higher-Rated': StarIcon,
+  'More Popular': EyeIcon,
+  'Shorter Cycle': DurationViewIcon,
+  'Longer Cycle': DurationViewIcon,
+  'Lower Odor': LowOdorViewIcon,
+  'Stronger Odor': LowOdorViewIcon,
+  'Easier to Grow': EaseViewIcon,
+  'Higher Yield': YieldViewIcon,
+  'Lower Yield': YieldViewIcon,
+  'Taller Plants': HeightViewIcon,
+};
+
+const NOTE_TONE_RANK: Record<SimilarStrainNote['tone'], number> = {
+  positive: 0,
+  neutral: 1,
+  negative: 2,
+};
+
+function notePresence(tone: SimilarStrainNote['tone']): HighlightPresence {
+  if (tone === 'positive') return 'strong';
+  if (tone === 'negative') return 'low';
+  return 'neutral';
+}
+
+function SimilarNotes({ notes }: { notes: SimilarStrainNote[] }) {
+  const ordered = notes
+    .map((note, index) => ({ note, index }))
+    .sort(
+      (a, b) =>
+        NOTE_TONE_RANK[a.note.tone] - NOTE_TONE_RANK[b.note.tone] ||
+        a.index - b.index
+    );
+
+  return (
+    <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+      {ordered.map(({ note, index }) => {
+        const Icon = NOTE_ICONS[note.label] ?? InfoIcon;
+        return (
+          <HighlightBadge
+            key={`${note.label}-${index}`}
+            label={note.label}
+            presence={notePresence(note.tone)}
+          >
+            <Icon className="h-5 w-5" />
+          </HighlightBadge>
+        );
+      })}
+    </span>
+  );
 }
 
 function chartViewLabel(type: ChartedTrait) {
@@ -141,13 +288,13 @@ export function SimilarStrainsPanel({
             <li key={candidate.id}>
               <Link
                 href={strainPath(candidate.breederSlug, candidate.slug)}
-                className="flex flex-col justify-between gap-2.5 rounded px-5 py-3.5 transition-colors hover:bg-white/[0.03] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-leaf-400 sm:flex-row sm:items-center"
+                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 rounded px-5 py-3.5 transition-colors hover:bg-white/[0.03] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-leaf-400 sm:grid-cols-[16rem_minmax(0,1fr)_auto] lg:grid-cols-[19rem_minmax(0,1fr)_auto]"
               >
-                <div className="min-w-0">
-                  <span className="text-sm font-semibold text-mist-50">
+                <div className="col-start-1 row-start-1 min-w-0">
+                  <span className="block truncate text-sm font-semibold text-mist-50">
                     {candidate.name}
                   </span>
-                  <p className="mt-0.5 text-xs text-mist-500">
+                  <p className="mt-1 text-xs leading-relaxed text-mist-500">
                     {candidate.breeder}
                     {candidate.seedType && (
                       <>
@@ -166,38 +313,21 @@ export function SimilarStrainsPanel({
                       </>
                     )}
                   </p>
-
-                  {candidate.notes.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                      {candidate.notes.map((note, index) => (
-                        <span
-                          key={`${candidate.id}-${note.label}-${index}`}
-                          className="inline-flex items-center gap-2"
-                        >
-                          {index > 0 && (
-                            <span
-                              aria-hidden="true"
-                              className="select-none text-mist-600"
-                            >
-                              ·
-                            </span>
-                          )}
-                          <span
-                            className={`font-medium ${noteClass(note.tone)}`}
-                          >
-                            {note.label}
-                          </span>
-                        </span>
-                      ))}
-                    </div>
-                  )}
                 </div>
 
-                <div className="flex shrink-0 items-baseline justify-between gap-1 sm:flex-col sm:items-end sm:justify-center">
-                  <span className="font-mono text-sm font-semibold tabular-nums text-leaf-300">
+                {candidate.notes.length > 0 && (
+                  <div className="col-span-2 col-start-1 row-start-2 min-w-0 sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:self-center">
+                    <SimilarNotes notes={candidate.notes} />
+                  </div>
+                )}
+
+                <div className="col-start-2 row-start-1 flex shrink-0 items-baseline justify-end gap-1 sm:col-start-3 sm:flex-col sm:items-end sm:justify-center">
+                  <span className="whitespace-nowrap font-mono text-sm font-semibold tabular-nums text-leaf-300">
                     {candidate.matchPercent}% match
                   </span>
-                  <span className="text-xs text-mist-600">View profile</span>
+                  <span className="whitespace-nowrap text-xs text-mist-600">
+                    View profile
+                  </span>
                 </div>
               </Link>
             </li>

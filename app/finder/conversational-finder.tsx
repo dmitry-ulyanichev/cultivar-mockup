@@ -29,6 +29,8 @@ import type {
 } from '@/lib/finder/types';
 import { strainPath } from '@/lib/strain-url';
 import { MatchResultsPanel } from './match-results-panel';
+import { FlavorIcon } from './flavor-icons';
+import { EffectIcon } from './effect-icons';
 
 /**
  * The conversational strain finder.
@@ -1235,15 +1237,29 @@ export function ConversationalFinder({
                     : 'border-white/10 bg-ink-800 text-mist-300 hover:border-white/25 hover:text-mist-50'
                 }`}
               >
-                <span
-                  aria-hidden="true"
-                  className="h-2.5 w-2.5 shrink-0 rounded-full"
-                  style={
-                    option.color
-                      ? { backgroundColor: option.color }
-                      : undefined
-                  }
-                />
+                {option.color && activeTrait === 'flavor' ? (
+                  <FlavorIcon
+                    flavor={option.value}
+                    color={option.color}
+                    className="h-3.5 w-3.5 shrink-0"
+                  />
+                ) : option.color && activeTrait === 'effects' ? (
+                  <EffectIcon
+                    effect={option.value}
+                    color={option.color}
+                    className="h-3.5 w-3.5 shrink-0"
+                  />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={
+                      option.color
+                        ? { backgroundColor: option.color }
+                        : undefined
+                    }
+                  />
+                )}
                 <span>{option.label}</span>
                 {on && <CheckIcon className="h-3.5 w-3.5 shrink-0" />}
               </motion.button>
@@ -1662,12 +1678,25 @@ export function ConversationalFinder({
                   onAnimationComplete={() => handleFlightComplete(pill)}
                   className="absolute left-0 top-0 inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-leaf-400/75 bg-leaf-400/10 px-3.5 py-2 text-xs font-medium text-leaf-300 shadow-lg will-change-transform"
                 >
-                  {pill.color && (
-                    <span
-                      className="h-2.5 w-2.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: pill.color }}
-                    />
-                  )}
+                  {pill.color &&
+                    (pill.traitType === 'flavor' ? (
+                      <FlavorIcon
+                        flavor={pill.value}
+                        color={pill.color}
+                        className="h-3.5 w-3.5 shrink-0"
+                      />
+                    ) : pill.traitType === 'effects' ? (
+                      <EffectIcon
+                        effect={pill.value}
+                        color={pill.color}
+                        className="h-3.5 w-3.5 shrink-0"
+                      />
+                    ) : (
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: pill.color }}
+                      />
+                    ))}
                   <span>{pill.label}</span>
                 </motion.div>
               );

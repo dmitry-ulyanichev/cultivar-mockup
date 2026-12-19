@@ -4,11 +4,11 @@ import { query } from '@/lib/db';
 /**
  * Public reads for reviews.
  *
- * Only `approved`, member-authored opinions are returned. Imported legacy rows
- * feed catalog aggregates and charts, but are not shown as community reviews.
- * A pending review is visible to its author through the form's own state, not
- * through this module, so there is no path here that leaks an unmoderated
- * opinion.
+ * Only `approved`, member-authored opinions are returned. Source harvests live
+ * in `strain_source_stats` and feed catalog aggregates and chart distributions,
+ * but are not shown as community reviews. A pending review is visible to its
+ * author through the form's own state, not through this module, so there is no
+ * path here that leaks an unmoderated opinion.
  */
 
 export interface PublicReviewMedia {
@@ -32,16 +32,20 @@ export interface PublicReview {
   media: PublicReviewMedia[];
 }
 
-/** All approved opinions, imported included, used for the profile review tier. */
+/** All approved opinions, source harvests included via source stats, used for the profile review tier. */
 export async function getApprovedReviewCount(
   strainId: string
 ): Promise<number> {
   const rows = await query<{ count: string }>(
-    `select count(*)::text as count
-       from strain_opinions
-      where strain_id = $1
-        and status = 'approved'
-        and deleted_at is null`,
+    `select (
+        coalesce((select harvest_count from strain_source_stats where strain_id = $1), 0)
+        + (select count(*)
+             from strain_opinions
+            where strain_id = $1
+              and origin = 'user'
+              and status = 'approved'
+              and deleted_at is null)
+      )::text as count`,
     [strainId]
   );
   return Number(rows[0]?.count ?? 0);
@@ -76,8 +80,8 @@ export async function getApprovedReviews(
     created_at: Date;
     liked_traits: string[] | null;
   }>(
-    // Only member-authored reviews are shown publicly. Imported legacy rows
-    // still contribute to catalog aggregates and chart distributions.
+    // Only member-authored reviews are shown publicly. Source harvests live in
+    // strain_source_stats and feed catalog aggregates/chart distributions.
     `select o.id,
             coalesce(u.handle, 'Grower') as handle,
             o.rating, o.sativa_perceived_pct, o.body, o.created_at,
