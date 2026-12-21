@@ -60,11 +60,11 @@ test('sample quantile interpolates like percentile_cont', () => {
 
 test('effect shares are measured against every reported effect', () => {
   const shares = getEffectShares({
-    'effect:relaxed': 50,
+    'effect:mellow': 50,
     'effect:sleepy': 30,
     'effect:giggly': 20,
   });
-  assert.equal(Math.round(shares.relaxed.exactPercent), 50);
+  assert.equal(Math.round(shares.mellow.exactPercent), 50);
   assert.equal(Math.round(shares.giggly.exactPercent), 20);
 });
 

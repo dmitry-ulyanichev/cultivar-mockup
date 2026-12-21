@@ -358,39 +358,41 @@ export function MatchResultsPanel({
                       selectRow(match.strainId, isExpanded);
                     }}
                     aria-expanded={hasChartedCriteria ? isExpanded : undefined}
-                    className="grid min-w-0 flex-1 grid-cols-[1.25rem_minmax(0,1fr)_5.5rem] items-center gap-x-3 gap-y-2 rounded text-left sm:grid-cols-[1.25rem_13rem_minmax(0,1fr)_5.5rem]"
+                    className="flex min-w-0 flex-1 items-center justify-between gap-4 rounded text-left"
                   >
-                    <span className="col-start-1 row-start-1 self-start pt-0.5 font-mono text-xs tabular-nums text-mist-600">
-                      #{index + 1}
-                    </span>
-                    <div className="col-start-2 row-start-1 min-w-0">
-                      <span
-                        className={`block truncate text-sm font-semibold ${
-                          isExpanded ? 'text-leaf-300' : 'text-mist-50'
-                        }`}
-                      >
-                        {match.name}
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
+                      <span className="w-5 shrink-0 pt-0.5 font-mono text-xs tabular-nums text-mist-600">
+                        #{index + 1}
                       </span>
-                      <div className="mt-1 flex min-w-0 items-center gap-2.5 text-xs text-mist-500">
-                        <span className="truncate">{match.breeder}</span>
-                        {balanceLabel && (
-                          <span className="shrink-0 text-mist-300">
-                            {balanceLabel}
-                          </span>
+                      <div className="min-w-0 flex-1">
+                        <span
+                          className={`block truncate text-sm font-semibold ${
+                            isExpanded ? 'text-leaf-300' : 'text-mist-50'
+                          }`}
+                        >
+                          {match.name}
+                        </span>
+                        <div className="mt-1 flex min-w-0 items-center gap-2.5 text-xs text-mist-500">
+                          <span className="truncate">{match.breeder}</span>
+                          {balanceLabel && (
+                            <span className="shrink-0 text-mist-300">
+                              {balanceLabel}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* How this strain differs, from the mockup's row
+                            highlights. Hidden while expanded, where the charts
+                            show the same information in detail. */}
+                        {!isExpanded && rowHighlights.length > 0 && (
+                          <div className="mt-2 min-w-0">
+                            <RowHighlights highlights={rowHighlights} />
+                          </div>
                         )}
                       </div>
                     </div>
 
-                    {/* How this strain differs, from the mockup's row
-                        highlights. Hidden while expanded, where the charts
-                        show the same information in detail. */}
-                    {!isExpanded && rowHighlights.length > 0 && (
-                      <div className="col-span-2 col-start-2 row-start-2 min-w-0 sm:col-span-1 sm:col-start-3 sm:row-start-1 sm:self-center">
-                        <RowHighlights highlights={rowHighlights} />
-                      </div>
-                    )}
-
-                    <span className="col-start-3 row-start-1 justify-self-end whitespace-nowrap font-mono text-sm font-semibold tabular-nums text-leaf-300 sm:col-start-4 sm:row-start-1">
+                    <span className="shrink-0 whitespace-nowrap font-mono text-sm font-semibold tabular-nums text-leaf-300">
                       {match.matchPercent}% match
                     </span>
                   </button>

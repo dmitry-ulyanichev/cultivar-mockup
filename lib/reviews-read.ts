@@ -30,6 +30,13 @@ export interface PublicReview {
   createdAt: string;
   likedTraits: string[];
   media: PublicReviewMedia[];
+  environment: string | null;
+  growDifficulty: string | null;
+  odorLevel: string | null;
+  cycleDays: number | null;
+  flowerDays: number | null;
+  yieldGPlant: number | null;
+  matureHeightCm: number | null;
 }
 
 /** All approved opinions, source harvests included via source stats, used for the profile review tier. */
@@ -79,12 +86,22 @@ export async function getApprovedReviews(
     body: string | null;
     created_at: Date;
     liked_traits: string[] | null;
+    environment: string | null;
+    grow_difficulty: string | null;
+    odor_level: string | null;
+    cycle_days: number | null;
+    flower_days: number | null;
+    yield_g_per_plant: string | null;
+    mature_height_cm: string | null;
   }>(
     // Only member-authored reviews are shown publicly. Source harvests live in
     // strain_source_stats and feed catalog aggregates/chart distributions.
     `select o.id,
             coalesce(u.handle, 'Grower') as handle,
             o.rating, o.sativa_perceived_pct, o.body, o.created_at,
+            o.environment, o.grow_difficulty, o.odor_level,
+            o.cycle_days, o.flower_days, o.yield_g_per_plant,
+            o.mature_height_cm,
             array_remove(array_agg(t.trait_key) filter (where t.sentiment = 'liked'), null) as liked_traits
        from strain_opinions o
        left join profiles p on p.id = o.profile_id
@@ -147,5 +164,14 @@ export async function getApprovedReviews(
     createdAt: row.created_at.toISOString(),
     likedTraits: row.liked_traits ?? [],
     media: mediaByOpinion.get(row.id) ?? [],
+    environment: row.environment,
+    growDifficulty: row.grow_difficulty,
+    odorLevel: row.odor_level,
+    cycleDays: row.cycle_days,
+    flowerDays: row.flower_days,
+    yieldGPlant:
+      row.yield_g_per_plant === null ? null : Number(row.yield_g_per_plant),
+    matureHeightCm:
+      row.mature_height_cm === null ? null : Number(row.mature_height_cm),
   }));
 }

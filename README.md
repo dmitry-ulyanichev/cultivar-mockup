@@ -152,7 +152,7 @@ production build has no such restriction.
 ## Conventions
 
 - TypeScript everywhere; strict mode.
-- Trait keys are language-neutral (`flavor:mint`, `effect:relaxed`).
+- Trait keys are language-neutral (`flavor:mint`, `effect:mellow`).
 - Metric units are canonical; imperial columns are generated.
 - UGC text is stored in its original language, never pre-translated.
 - The mockup's palette and type scale are carried into `app/globals.css` as

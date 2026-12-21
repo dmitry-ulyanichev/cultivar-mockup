@@ -13,7 +13,7 @@
     "db:reset": "docker compose down -v && docker compose up -d --wait && npm run db:migrate",
     "db:migrate": "tsx db/migrate.ts",
     "db:smoke": "tsx db/smoke.ts",
-    "test": "tsx --test lib/**/*.test.ts"
+    "test": "tsx --test lib/*.test.ts lib/**/*.test.ts"
   },
   "dependencies": {
     "motion": "^15.0.2",

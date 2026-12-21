@@ -1,7 +1,7 @@
 # StrainYard — Data Model Reference
 
 **Status:** initial schema plus catalog attributes, source-harvest aggregates, derived catalog summaries, and opinion-backed chart reads
-**Last updated:** 2026-12-19
+**Last updated:** 2026-12-21
 **Executable schema:** [`db/migrations/0001_init.sql`](../db/migrations/0001_init.sql), with later migrations applied in order
 
 This document explains intent, invariants, and retention. Column types live in the SQL file.
@@ -12,7 +12,7 @@ This document explains intent, invariants, and retention. Column types live in t
 
 - Primary keys are UUIDs unless stated otherwise.
 - Timestamps are `timestamptz`, stored in UTC.
-- Canonical trait keys are language-neutral: `flavor:mint`, `effect:relaxed`, `side_effect:anxiety`, `use:sleep`.
+- Canonical trait keys are language-neutral: `flavor:mint`, `effect:mellow`, `side_effect:anxiety`, `use:sleep`.
 - Soft deletion uses `deleted_at`. Administrative takedowns use `status = 'hidden'`.
 - Metric units are canonical. Imperial columns are generated.
 - Catalog tables (`breeders`, `strains`, `strain_traits`, plus `strain_source_stats`) carry the scalar summaries and trait weights the finder scores. The catalog is populated from the GrowDiaries source database by the standalone importer (`../../strainyard-importer`); source harvests become per-strain arrays/counts in `strain_source_stats` (not opinion rows). `refresh_strain_aggregates(strain_id)` derives the catalog columns and `strain_traits` from `strain_source_stats` plus approved `origin = 'user'` opinions with equal weight. Chart distributions read approved user opinions and source-stats arrays at request time and fall back to a synthetic spread only when there are too few samples.
@@ -118,10 +118,13 @@ Invariants:
 ### `opinion_traits`
 Multi-valued traits with `sentiment` (`liked`, `disliked`, `experienced`). Canonical keys only. No per-trait source or confidence in the first release.
 
-Source harvests map positive effects to `effect:<label>` weights and taste labels to `flavor:<label>` weights in `strain_source_stats.trait_counts`; negative `side_effect:*` labels are currently parsed but not persisted. Taste labels are normalized by the importer to the catalog flavor vocabulary before storage — see the mapping table in [`strainyard-importer/README.md`](../../strainyard-importer/README.md#source-harvest--strain_source_stats-mapping).
+Source harvests map positive effects to `effect:<label>` weights and taste labels to `flavor:<label>` weights in `strain_source_stats.trait_counts`; negative `side_effect:*` labels are currently parsed but not persisted. Both taste and effect labels are normalized by the importer to the catalog vocabulary before storage — see the mapping tables in [`strainyard-importer/README.md`](../../strainyard-importer/README.md#source-harvest--strain_source_stats-mapping).
 
 ### `opinion_media`
-Photos/videos attached to an opinion. Includes grow `stage`, video poster/duration, moderation status, and like count.
+Photos/videos attached to an opinion. Includes grow `stage`, video poster/duration, moderation status, and like count. Uploaded files add `storage_key` and `mime_type` and are served through `/api/media/<id>`; files live outside `public/`.
+
+### `review_media_uploads`
+Short-lived staging rows for files uploaded from the review composer before the review is submitted. Rows belong to one profile, are promoted into `opinion_media` with the same id on submission, and expire after 24 hours if abandoned.
 
 ### `opinion_replies`
 Two levels maximum. `depth` is 1 or 2; a depth-2 reply must have a parent. Replies have their own moderation status and like count.
@@ -196,7 +199,7 @@ One row per target strain populated by the standalone importer from all source h
 
 - `source_strain_id` (unique), `criteria_version`, `harvest_count`, `synced_at`.
 - Value arrays, one entry per harvest observation: `rating_values` (1–5), `sativa_values`, `ease_values`, `odor_values`, `duration_values` (weeks on the strain's seed-type clock), `height_values` (non-outdoor), `yield_indoor_m2_values`, `yield_indoor_plant_values`, `yield_plant_values`.
-- `trait_counts` JSONB mapping canonical `flavor:*`/`effect:*` keys to harvest mention weights. Taste labels are normalized to the catalog flavor vocabulary by the importer before they land here: source-only labels are renamed or converted into canonical flavors, so flavor values may be fractional (`Cream`, `Caramel`, `Tropical`). `flavor:cream`, `flavor:caramel`, and `flavor:tropical` never appear in this column or in `strain_traits`.
+- `trait_counts` JSONB mapping canonical `flavor:*`/`effect:*` keys to harvest mention weights. Taste and effect labels are normalized to the catalog vocabulary by the importer before they land here: source-only labels are renamed or converted into canonical targets, so values may be fractional (`Cream`, `Caramel`, `Tropical`, and context-mapped `Happy`/`Uplifted`/`Relaxed`/`Giggly`). The effect vocabulary is the eight chart effects (`energetic`, `creative`, `social`, `euphoric`, `tingly`, `mellow`, `couch-lock`, `sleepy`) plus the two mention-only effects (`hungry`, `giggly`). `flavor:cream`, `flavor:caramel`, `flavor:tropical`, and the removed effect labels (`happy`, `uplifted`, `talkative`, `relaxed`) never appear in this column or in `strain_traits`.
 
 The importer upserts a row only when its mapped values change; rows for strains that no longer qualify are deleted and their aggregate recomputed from user opinions only. The value arrays also supply source-side samples to `lib/strain-distributions.ts` for ridge charts without storing harvest rows as opinions.
 
@@ -210,7 +213,7 @@ Field-level caveats that matter for correctness:
 - **Chart samples.** Ridge charts read individual measurements from approved user opinions (`sativa_perceived_pct`, `cycle_days`/`flower_days`, `mature_height_cm`, `yield_g_per_plant`) and from `strain_source_stats` arrays through `lib/strain-distributions.ts`, falling back to a synthetic spread when there are too few samples.
 
 ### `strain_traits`
-Flavor and effect weights using the same canonical keys as user opinions (`flavor:berries`, `effect:relaxed`), so catalog data and opinion data are queried identically. One key convention for both is the point. `refresh_strain_aggregates` rebuilds a strain's rows by summing `strain_source_stats.trait_counts` and distinct approved user-opinion trait mentions (sentiment `liked` or `experienced`) for `flavor:*` and `effect:*` keys. Because the importer normalizes taste labels on the way in, the table holds only the 18 catalog flavors and the finder's flavor options match it exactly.
+Flavor and effect weights using the same canonical keys as user opinions (`flavor:berries`, `effect:mellow`), so catalog data and opinion data are queried identically. One key convention for both is the point. `refresh_strain_aggregates` rebuilds a strain's rows by summing `strain_source_stats.trait_counts` and distinct approved user-opinion trait mentions (sentiment `liked` or `experienced`) for `flavor:*` and `effect:*` keys. Because the importer normalizes taste and effect labels on the way in, the table holds only the 18 catalog flavors and 10 catalog effects, and the finder's flavor/effect options match them exactly.
 
 ### `curated_lists` / `curated_list_items`
 The mockup's carousels ("Most Viewed," "Trending," "Purple Strains") are editorial lists. A list row stores its editorial identity (`slug`, `kind`, `sort_mode`) and its source-language text; other locales live in `content_translations`, not as parallel columns. A list is one entity with a stable slug shared across locales, so links work in every language.

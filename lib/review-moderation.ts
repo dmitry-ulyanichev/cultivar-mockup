@@ -62,6 +62,17 @@ async function decide(
       [opinionId, outcome === 'approve' ? 'approved' : 'rejected']
     );
 
+    // Media attached to the review follows the review's decision; the public
+    // media read requires both rows to be approved.
+    await client.query(
+      `update opinion_media
+          set status = $2::content_status,
+              ai_verdict = null
+        where opinion_id = $1
+          and deleted_at is null`,
+      [opinionId, outcome === 'approve' ? 'approved' : 'rejected']
+    );
+
     if (outcome === 'approve') {
       await client.query('select refresh_strain_aggregates($1)', [strainId]);
     }

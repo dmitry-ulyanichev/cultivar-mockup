@@ -17,12 +17,14 @@ import { FlavorIcon } from './flavor-icons';
  * Glyphs for the short "how this strain differs" labels on collapsed match
  * rows.
  *
- * Flavor and effect notes use the same glyphs as the finder pills in a neutral
- * grey, with a halo that makes the kind of difference legible at a glance:
+ * Flavor and effect notes use the same 14 px glyphs as the finder pills in a
+ * low-contrast neutral grey, with a halo that makes the kind of difference
+ * legible at a glance:
  *   - solid pulsing leaf halo: a strong or above-reference presence
  *   - thin static leaf ring: a moderate note ("Citrus notes")
  *   - solid pulsing rose halo: below-reference or low
- *   - weaker grey solid ring with a full diagonal strike: absent ("No Fuel")
+ *   - weaker grey glyph in a red solid ring with a full diagonal strike:
+ *     absent ("No Fuel")
  *
  * Diff labels for the non-note traits (ease, harvest time, yield, height) use
  * their chart-view glyphs with the same halo language.
@@ -84,16 +86,16 @@ function presenceFor(highlight: FinderHighlight): Presence {
 
 const RING_CLASSES: Partial<Record<HighlightPresence, string>> = {
   strong:
-    'border border-leaf-400/70 bg-leaf-400/[0.07] shadow-[0_0_10px_rgba(52,211,153,0.28)]',
-  moderate: 'border border-leaf-400/40',
-  low: 'border border-rose-400/70 bg-rose-400/[0.07] shadow-[0_0_10px_rgba(251,113,133,0.28)]',
-  neutral: 'border border-mist-500/40',
+    'border border-leaf-400/60 bg-leaf-400/[0.05] shadow-[0_0_6px_rgba(52,211,153,0.22)]',
+  moderate: 'border border-leaf-400/35',
+  low: 'border border-rose-400/60 bg-rose-400/[0.05] shadow-[0_0_6px_rgba(251,113,133,0.22)]',
+  neutral: 'border border-mist-500/30',
 };
 
 const PULSE_CLASSES: Partial<Record<HighlightPresence, string>> = {
   strong:
-    'border border-leaf-400/80 animate-[halo-pulse_2.4s_ease-out_infinite]',
-  low: 'border border-rose-400/80 animate-[halo-pulse_2.4s_ease-out_infinite]',
+    'border border-leaf-400/70 animate-[halo-pulse_2.4s_ease-out_infinite]',
+  low: 'border border-rose-400/70 animate-[halo-pulse_2.4s_ease-out_infinite]',
 };
 
 /**
@@ -127,16 +129,16 @@ function HighlightGlyph({ highlight }: { highlight: FinderHighlight }) {
 
   if (note) {
     return note.kind === 'flavor' ? (
-      <FlavorIcon flavor={note.key} className="h-5 w-5" />
+      <FlavorIcon flavor={note.key} className="h-3.5 w-3.5" />
     ) : (
-      <EffectIcon effect={note.key} className="h-5 w-5" />
+      <EffectIcon effect={note.key} className="h-3.5 w-3.5" />
     );
   }
 
   const TraitIcon = TRAIT_HIGHLIGHT_ICONS[highlight.label];
   if (!TraitIcon) return null;
 
-  return <TraitIcon className="h-5 w-5" />;
+  return <TraitIcon className="h-3.5 w-3.5" />;
 }
 
 /**
@@ -160,7 +162,7 @@ export function HighlightBadge({
       role="img"
       aria-label={label}
       title={label}
-      className="relative inline-flex h-7 w-7 shrink-0 items-center justify-center"
+      className="relative inline-flex h-5 w-5 shrink-0 items-center justify-center"
     >
       {pulse && (
         <span
@@ -171,7 +173,7 @@ export function HighlightBadge({
       {presence === 'none' ? (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 text-mist-600/80"
+          className="pointer-events-none absolute inset-0 text-rose-400/80"
         >
           <svg viewBox="0 0 28 28" fill="none" className="h-full w-full">
             <circle
@@ -197,7 +199,7 @@ export function HighlightBadge({
       )}
       <span
         className={`relative inline-flex items-center justify-center ${
-          presence === 'none' ? 'text-mist-600/75' : 'text-mist-300'
+          presence === 'none' ? 'text-mist-600/45' : 'text-mist-600/75'
         }`}
       >
         {children}
@@ -224,16 +226,16 @@ export function RowHighlights({ highlights }: RowHighlightsProps) {
   })).filter(({ items }) => items.length > 0);
 
   return (
-    <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
       {groups.map(({ group, items }, groupIndex) => (
         <Fragment key={group}>
           {groupIndex > 0 && (
             <span
               aria-hidden="true"
-              className="h-4 w-px shrink-0 bg-white/10"
+              className="h-3 w-px shrink-0 bg-white/10"
             />
           )}
-          <span className="inline-flex items-center gap-2.5">
+          <span className="inline-flex items-center gap-2">
             {items.map(({ highlight, presence }) => (
               <HighlightBadge
                 key={highlight.label}

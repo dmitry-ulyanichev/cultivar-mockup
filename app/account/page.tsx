@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { getAuthUser } from '@/lib/auth';
+import { authPath } from '@/lib/auth-next';
 import {
   getAuthoredReviews,
   getNotifications,
@@ -31,7 +32,7 @@ const statusStyle: Record<string, string> = {
 
 async function AccountContent() {
   const user = await getAuthUser();
-  if (!user) redirect('/auth/login');
+  if (!user) redirect(authPath('login', '/account'));
 
   const [authored, pending, notifications] = await Promise.all([
     getAuthoredReviews(user),
@@ -196,6 +197,37 @@ async function AccountContent() {
                     <p className="mt-3 whitespace-pre-line text-sm text-mist-300">
                       {review.body}
                     </p>
+                  )}
+
+                  {review.media.length > 0 && (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {review.media.map((item) => (
+                        <a
+                          key={item.id}
+                          href={item.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={item.caption ?? `Open ${item.type}`}
+                          className="h-[72px] w-24 overflow-hidden rounded-lg border border-white/10 bg-ink-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-leaf-400"
+                        >
+                          {item.type === 'video' ? (
+                            <video
+                              src={item.url}
+                              muted
+                              playsInline
+                              preload="metadata"
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <img
+                              src={item.url}
+                              alt={item.caption ?? 'Review photo'}
+                              className="h-full w-full object-cover"
+                            />
+                          )}
+                        </a>
+                      ))}
+                    </div>
                   )}
 
                   <div className="mt-4 flex items-center gap-2">

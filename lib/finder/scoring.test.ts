@@ -20,7 +20,7 @@ const base: StrainProfile = {
   traits: {
     'flavor:berries': 20,
     'flavor:earthy': 5,
-    'effect:relaxed': 30,
+    'effect:mellow': 30,
     'effect:energetic': 2,
   },
 };

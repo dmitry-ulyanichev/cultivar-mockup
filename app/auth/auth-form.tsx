@@ -20,15 +20,26 @@ const field =
 const label = 'text-xs font-medium text-mist-300';
 const hint = 'font-normal text-mist-600';
 
-export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
-  return mode === 'login' ? <LoginForm /> : <RegisterForm />;
+export function AuthForm({
+  mode,
+  nextPath,
+}: {
+  mode: 'login' | 'register';
+  nextPath?: string;
+}) {
+  return mode === 'login' ? (
+    <LoginForm nextPath={nextPath} />
+  ) : (
+    <RegisterForm nextPath={nextPath} />
+  );
 }
 
-function RegisterForm() {
+function RegisterForm({ nextPath }: { nextPath?: string }) {
   const [state, formAction, pending] = useActionState(registerAction, initial);
 
   return (
     <form action={formAction} className="flex flex-col gap-4">
+      {nextPath && <input type="hidden" name="next" value={nextPath} />}
       <div className="flex flex-col gap-1.5">
         <label htmlFor="reg-handle" className={label}>
           Nickname
@@ -107,11 +118,12 @@ function RegisterForm() {
   );
 }
 
-function LoginForm() {
+function LoginForm({ nextPath }: { nextPath?: string }) {
   const [state, formAction, pending] = useActionState(loginAction, initial);
 
   return (
     <form action={formAction} className="flex flex-col gap-4">
+      {nextPath && <input type="hidden" name="next" value={nextPath} />}
       <div className="flex flex-col gap-1.5">
         <label htmlFor="signin-email" className={label}>
           Email address
@@ -154,7 +166,7 @@ function LoginForm() {
         className="min-h-[44px] w-full rounded-lg bg-leaf-400 px-4 py-2.5 text-sm font-semibold text-ink-950 transition-colors hover:bg-leaf-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-leaf-300 disabled:opacity-60"
       >
         {pending ? 'Signing in…' : 'Sign in'}
-Do      </button>
+      </button>
     </form>
   );
 }

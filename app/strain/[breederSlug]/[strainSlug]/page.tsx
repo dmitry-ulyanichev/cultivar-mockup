@@ -23,6 +23,7 @@ import {
   getOdorSummary,
 } from '@/lib/strain-display';
 import { getStrainDistributions } from '@/lib/strain-distributions';
+import { strainReviewPath } from '@/lib/strain-url';
 import { getEffectiveSativaRatio } from '@/lib/finder/balance';
 import { sampleQuantile } from '@/lib/finder/charts';
 import type { FinderStrainSummary } from '@/lib/finder/types';
@@ -164,11 +165,6 @@ async function StrainContent({
     traits[trait.traitKey] = trait.weight;
   }
 
-  const traitOptions = allTraits.map((trait) => ({
-    traitKey: trait.traitKey,
-    label: trait.traitKey.split(':')[1] ?? trait.traitKey,
-  }));
-
   const hasEase =
     strain.easeEasy !== null ||
     strain.easeMedium !== null ||
@@ -220,6 +216,7 @@ async function StrainContent({
   const balanceLabel = getBalanceLabel({
     sativaRatio: effectiveSativaRatio,
   });
+  const reviewPath = strainReviewPath(breederSlug, strainSlug);
   const reviewTier = formatReviewCountLabel(reviewCount);
   const odorSummary = getOdorSummary(strain.odorLevel);
   const durationLabel =
@@ -300,6 +297,7 @@ async function StrainContent({
                   </>
                 )}
                 <ContributionLink
+                  nextPath={reviewPath}
                   className="inline-flex items-center gap-1 whitespace-nowrap rounded text-xs font-medium text-leaf-300 transition-colors hover:text-leaf-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-leaf-400"
                 >
                   <PenIcon className="h-3 w-3" />
@@ -358,7 +356,10 @@ async function StrainContent({
         <MediaGallery
           items={galleryMedia}
           addMediaLink={
-            <ContributionLink className="inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-white/10 bg-ink-800 px-3.5 py-2 text-xs font-medium text-mist-50 transition-colors hover:bg-ink-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-leaf-400">
+            <ContributionLink
+              nextPath={strainReviewPath(breederSlug, strainSlug, 'media')}
+              className="inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-white/10 bg-ink-800 px-3.5 py-2 text-xs font-medium text-mist-50 transition-colors hover:bg-ink-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-leaf-400"
+            >
               <PlusIcon className="h-3.5 w-3.5 text-leaf-300" />
               <span>Add photo or video</span>
             </ContributionLink>
@@ -377,7 +378,10 @@ async function StrainContent({
           traits={traits}
           distributions={distributions}
           growDataLink={
-            <ContributionLink className="whitespace-nowrap rounded text-xs font-medium text-leaf-300 transition-colors hover:text-leaf-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-leaf-400">
+            <ContributionLink
+              nextPath={strainReviewPath(breederSlug, strainSlug, 'data')}
+              className="whitespace-nowrap rounded text-xs font-medium text-leaf-300 transition-colors hover:text-leaf-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-leaf-400"
+            >
               Share your grow data
             </ContributionLink>
           }
@@ -395,7 +399,7 @@ async function StrainContent({
             strainSlug={strainSlug}
             reviews={reviews}
             reviewCount={memberReviewCount}
-            traits={traitOptions}
+            seedType={strain.seedType}
           />
         </Suspense>
 

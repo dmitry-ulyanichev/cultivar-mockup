@@ -5,8 +5,8 @@
  *
  * The effect pills used to carry a flat color dot; these glyphs name the
  * effect itself (a bolt for energetic, a moon for sleepy, a speech bubble for
- * talkative) while keeping the effect's own color in the picker and the
- * flight animation.
+ * social) while keeping the effect's own color in the picker and the flight
+ * animation.
  *
  * Drawn on the same 24-unit grid, 1.8 rounded stroke and currentColor as
  * `flavor-icons.tsx` and `chart-icons.tsx`.
@@ -37,14 +37,6 @@ function EffectPaths({ effect }: { effect: string }) {
           <path d="M13.4 2.8 4.8 13.6h6.4l-1.2 7.6 9.2-11.2h-6.4l.6-7.2z" fill="currentColor" fillOpacity=".14" />
         </>
       );
-    case 'uplifted':
-      return (
-        <>
-          <path d="M2.8 17.6h18.4" />
-          <path d="M6.6 17.6a5.4 5.4 0 0 1 10.8 0" fill="currentColor" fillOpacity=".16" />
-          <path d="M12 4.6v3.4M5.6 8.2l2.3 2.3M18.4 8.2l-2.3 2.3" strokeWidth="1.65" />
-        </>
-      );
     case 'creative':
       return (
         <>
@@ -68,7 +60,7 @@ function EffectPaths({ effect }: { effect: string }) {
           <path d="M15.8 4.4h4.6l-4.6 4.8h4.6" strokeWidth="1.5" />
         </>
       );
-    case 'relaxed':
+    case 'couch-lock':
       return (
         <>
           <path d="M5.6 11.4V8.2a2.6 2.6 0 0 1 2.6-2.6h7.6a2.6 2.6 0 0 1 2.6 2.6v3.2" fill="currentColor" fillOpacity=".12" />
@@ -76,13 +68,18 @@ function EffectPaths({ effect }: { effect: string }) {
           <path d="M6.2 19.2v1.6M17.8 19.2v1.6" />
         </>
       );
-    case 'happy':
+    case 'mellow':
       return (
         <>
-          <circle cx="12" cy="12" r="9" fill="currentColor" fillOpacity=".10" />
-          <path d="M8.2 14.2c1.1 1.7 2.4 2.5 3.8 2.5s2.7-.8 3.8-2.5" />
-          <circle cx="9" cy="9.8" r="1.05" fill="currentColor" stroke="none" />
-          <circle cx="15" cy="9.8" r="1.05" fill="currentColor" stroke="none" />
+          <path d="M7 18.4h9.6a3.6 3.6 0 0 0 .7-7.1 5.4 5.4 0 0 0-10.3-1.1A3.9 3.9 0 0 0 7 18.4z" fill="currentColor" fillOpacity=".14" />
+          <path d="M4.4 21.2c2.4-1.1 4.8-1.1 7.2 0s4.8 1.1 7.2 0" strokeWidth="1.5" />
+        </>
+      );
+    case 'tingly':
+      return (
+        <>
+          <path d="M12 8.2c.3 2.1 1.2 3 3.3 3.3-2.1.3-3 1.2-3.3 3.3-.3-2.1-1.2-3-3.3-3.3 2.1-.3 3-1.2 3.3-3.3z" fill="currentColor" fillOpacity=".2" />
+          <path d="M12 3.2v2M12 18.8v2M3.2 12h2M18.8 12h2M5.8 5.8l1.4 1.4M16.8 16.8l1.4 1.4M18.2 5.8l-1.4 1.4M7.2 16.8l-1.4 1.4" strokeWidth="1.55" />
         </>
       );
     case 'euphoric':
@@ -100,7 +97,7 @@ function EffectPaths({ effect }: { effect: string }) {
           <path d="M7.6 13.6h8.8a4.4 4.4 0 0 1-8.8 0z" fill="currentColor" fillOpacity=".22" />
         </>
       );
-    case 'talkative':
+    case 'social':
       return (
         <>
           <path d="M20.8 11.4c0 4-3.9 7.2-8.8 7.2-1.4 0-2.7-.2-3.9-.7L3.4 20l1.4-3.8C3.8 14.9 3.2 13.2 3.2 11.4c0-4 3.9-7.2 8.8-7.2s8.8 3.2 8.8 7.2z" fill="currentColor" fillOpacity=".12" />

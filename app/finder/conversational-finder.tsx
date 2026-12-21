@@ -31,6 +31,11 @@ import { strainPath } from '@/lib/strain-url';
 import { MatchResultsPanel } from './match-results-panel';
 import { FlavorIcon } from './flavor-icons';
 import { EffectIcon } from './effect-icons';
+import {
+  AutoflowerViewIcon,
+  BalanceViewIcon,
+  PhotoperiodViewIcon,
+} from './chart-icons';
 
 /**
  * The conversational strain finder.
@@ -199,6 +204,24 @@ function CloseIcon({ className = '' }: { className?: string }) {
       className={className}
     >
       <path d="M6 6l12 12M18 6 6 18" />
+    </svg>
+  );
+}
+
+function PenIcon({ className = '' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M4 20h4.2L19 9.2a2.1 2.1 0 0 0 0-3L17.8 5a2.1 2.1 0 0 0-3 0L4 15.8V20Z" />
+      <path d="m13.4 6.4 4.2 4.2" />
     </svg>
   );
 }
@@ -1477,6 +1500,9 @@ export function ConversationalFinder({
                   // before the flight is measured; otherwise the target is the
                   // collapsed top edge of a height-0 row.
                   const isFlightTarget = pendingFlight?.traitType === criterion.type;
+                  const seedTypeScope = spec.followUp
+                    ? seedTypeFilter(criteria)
+                    : null;
 
                   return (
                     <motion.li
@@ -1508,14 +1534,84 @@ export function ConversationalFinder({
                                 className="mt-0.5 text-xs leading-snug"
                               >
                                 {labels.length > 0 ? (
-                                  <span
-                                    ref={(el) => {
-                                      subValueTextRefs.current[criterion.type] = el;
-                                    }}
-                                    className="font-medium text-leaf-300"
-                                  >
-                                    {labels.join(', ')}
-                                  </span>
+                                  (criterion.type === 'flavor' ||
+                                    criterion.type === 'effects') &&
+                                  visibleValues.length > 0 ? (
+                                    <span
+                                      ref={(el) => {
+                                        subValueTextRefs.current[criterion.type] = el;
+                                      }}
+                                      className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-medium text-leaf-300"
+                                    >
+                                      {visibleValues.map((value) => {
+                                        const option = spec.values.find(
+                                          (item) => item.value === value
+                                        );
+                                        return (
+                                          <span
+                                            key={value}
+                                            className="inline-flex items-center gap-1.5"
+                                          >
+                                            {criterion.type === 'flavor' ? (
+                                              <FlavorIcon
+                                                flavor={value}
+                                                color={option?.color}
+                                                className="h-3.5 w-3.5 shrink-0"
+                                              />
+                                            ) : (
+                                              <EffectIcon
+                                                effect={value}
+                                                color={option?.color}
+                                                className="h-3.5 w-3.5 shrink-0"
+                                              />
+                                            )}
+                                            <span>{option?.label ?? value}</span>
+                                          </span>
+                                        );
+                                      })}
+                                    </span>
+                                  ) : criterion.type === 'balance' ? (
+                                    <span
+                                      ref={(el) => {
+                                        subValueTextRefs.current[criterion.type] = el;
+                                      }}
+                                      className="inline-flex items-center gap-1.5 font-medium text-leaf-300"
+                                    >
+                                      <BalanceViewIcon className="h-3.5 w-3.5 shrink-0" />
+                                      <span>{labels.join(', ')}</span>
+                                    </span>
+                                  ) : spec.followUp ? (
+                                    <span
+                                      ref={(el) => {
+                                        subValueTextRefs.current[criterion.type] = el;
+                                      }}
+                                      className="inline-flex items-center gap-1.5 font-medium text-leaf-300"
+                                    >
+                                      {seedTypeScope === 'Autoflower' ? (
+                                        <AutoflowerViewIcon className="h-3.5 w-3.5 shrink-0" />
+                                      ) : seedTypeScope === 'Photoperiod' ? (
+                                        <PhotoperiodViewIcon className="h-3.5 w-3.5 shrink-0" />
+                                      ) : (
+                                        <span
+                                          aria-hidden="true"
+                                          className="inline-flex shrink-0 items-center gap-0.5"
+                                        >
+                                          <AutoflowerViewIcon className="h-3 w-3" />
+                                          <PhotoperiodViewIcon className="h-3 w-3" />
+                                        </span>
+                                      )}
+                                      <span>{labels.join(', ')}</span>
+                                    </span>
+                                  ) : (
+                                    <span
+                                      ref={(el) => {
+                                        subValueTextRefs.current[criterion.type] = el;
+                                      }}
+                                      className="font-medium text-leaf-300"
+                                    >
+                                      {labels.join(', ')}
+                                    </span>
+                                  )
                                 ) : (
                                   <span
                                     ref={(el) => {
@@ -1532,18 +1628,33 @@ export function ConversationalFinder({
                         </div>
 
                         <div className="flex shrink-0 items-center gap-1.5">
-                          {hasSubOptions && activeTrait !== criterion.type && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingReference(false);
-                                setActiveTrait(criterion.type);
-                              }}
-                              className="whitespace-nowrap rounded px-1.5 py-1 text-xs text-mist-500 transition-colors hover:text-mist-50"
-                            >
-                              {criterion.values.length > 0 ? 'Edit' : 'Select'}
-                            </button>
-                          )}
+                          {hasSubOptions &&
+                            activeTrait !== criterion.type &&
+                            (criterion.values.length > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingReference(false);
+                                  setActiveTrait(criterion.type);
+                                }}
+                                aria-label={`Edit ${spec.label}`}
+                                title={`Edit ${spec.label}`}
+                                className="rounded p-1 text-mist-500 transition-colors hover:bg-white/[0.05] hover:text-mist-50"
+                              >
+                                <PenIcon className="h-3.5 w-3.5" />
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingReference(false);
+                                  setActiveTrait(criterion.type);
+                                }}
+                                className="whitespace-nowrap rounded px-1.5 py-1 text-xs text-mist-500 transition-colors hover:text-mist-50"
+                              >
+                                Select
+                              </button>
+                            ))}
                           <button
                             type="button"
                             onClick={() => {

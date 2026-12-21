@@ -43,6 +43,7 @@ export interface OAuthStateRecord {
   nonce: string;
   redirectUri: string;
   mode: OAuthMode;
+  nextPath: string | null;
 }
 
 const STATE_TTL_MINUTES = 10;
@@ -154,6 +155,7 @@ export async function createOAuthState(input: {
   provider: OAuthProvider;
   mode: OAuthMode;
   redirectUri: string;
+  nextPath?: string | null;
 }): Promise<{ state: string; codeChallenge: string; nonce: string }> {
   const state = randomBytes(32).toString('base64url');
   const codeVerifier = randomBytes(32).toString('base64url');
@@ -164,8 +166,8 @@ export async function createOAuthState(input: {
 
   await query(
     `insert into oauth_states
-       (state_hash, provider, code_verifier, nonce, redirect_uri, mode, expires_at)
-     values ($1, $2, $3, $4, $5, $6, now() + ($7 || ' minutes')::interval)`,
+       (state_hash, provider, code_verifier, nonce, redirect_uri, mode, next_path, expires_at)
+     values ($1, $2, $3, $4, $5, $6, $7, now() + ($8 || ' minutes')::interval)`,
     [
       hashToken(state),
       input.provider,
@@ -173,6 +175,7 @@ export async function createOAuthState(input: {
       nonce,
       input.redirectUri,
       input.mode,
+      input.nextPath ?? null,
       String(STATE_TTL_MINUTES),
     ]
   );
@@ -201,6 +204,7 @@ export async function consumeOAuthState(input: {
     nonce: string;
     redirect_uri: string;
     mode: OAuthMode;
+    next_path: string | null;
   }>(
     `update oauth_states
         set consumed_at = now()
@@ -208,7 +212,7 @@ export async function consumeOAuthState(input: {
         and provider = $2
         and consumed_at is null
         and expires_at > now()
-      returning code_verifier, nonce, redirect_uri, mode`,
+      returning code_verifier, nonce, redirect_uri, mode, next_path`,
     [hashToken(input.state), input.provider]
   );
 
@@ -220,6 +224,7 @@ export async function consumeOAuthState(input: {
     nonce: row.nonce,
     redirectUri: row.redirect_uri,
     mode: row.mode,
+    nextPath: row.next_path,
   };
 }
 

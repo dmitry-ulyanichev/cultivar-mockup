@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { isSecureRequest } from '@/lib/cookies';
+import { safeNextPath } from '@/lib/auth-next';
 import {
   buildAuthorizeUrl,
   createOAuthState,
@@ -27,6 +28,7 @@ export async function GET(
 
   const url = new URL(request.url);
   const mode = url.searchParams.get('mode') === 'register' ? 'register' : 'login';
+  const nextPath = safeNextPath(url.searchParams.get('next')) ?? undefined;
 
   const fail = (error: string) => {
     const target = new URL(
@@ -34,6 +36,7 @@ export async function GET(
       request.url
     );
     target.searchParams.set('error', error);
+    if (nextPath) target.searchParams.set('next', nextPath);
     return NextResponse.redirect(target);
   };
 
@@ -49,7 +52,12 @@ export async function GET(
 
   try {
     const redirectUri = resolveRedirectUri(request, provider);
-    const handshake = await createOAuthState({ provider, mode, redirectUri });
+    const handshake = await createOAuthState({
+      provider,
+      mode,
+      redirectUri,
+      nextPath,
+    });
     const authorizeUrl = buildAuthorizeUrl(config, {
       redirectUri,
       state: handshake.state,

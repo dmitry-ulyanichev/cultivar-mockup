@@ -14,7 +14,7 @@ const base: StrainProfile = {
   heightCm: 100,
   yieldIndoorGm2: 400,
   yieldOutdoorGPlant: 300,
-  traits: { 'flavor:pine': 20, 'flavor:earthy': 10, 'effect:relaxed': 30 },
+  traits: { 'flavor:pine': 20, 'flavor:earthy': 10, 'effect:mellow': 30 },
 };
 
 const profile = (overrides: Partial<StrainProfile>): StrainProfile => ({
@@ -29,7 +29,7 @@ test('a strain is maximally similar to itself', () => {
 test('shared traits outrank unrelated ones', () => {
   const twin = profile({
     id: 'twin',
-    traits: { 'flavor:pine': 20, 'flavor:earthy': 10, 'effect:relaxed': 30 },
+    traits: { 'flavor:pine': 20, 'flavor:earthy': 10, 'effect:mellow': 30 },
   });
   const unrelated = profile({
     id: 'unrelated',

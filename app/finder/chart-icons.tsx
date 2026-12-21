@@ -112,6 +112,26 @@ export function LowOdorViewIcon({ className = '' }: IconProps) {
   );
 }
 
+/** Autoflower trait — a seed. */
+export function AutoflowerViewIcon({ className = '' }: IconProps) {
+  return (
+    <svg {...baseProps} className={className}>
+      <path d="M16.7 3.9c3.1 3.1 2.4 8.4-1.6 11-3.4 2.2-6.9 1.7-8.3 1.2-.5-1.4-1-4.9 1.2-8.3 2.6-4 7.9-4.7 11-3.9Z" />
+      <path d="M4.5 19.5c2.7-4.4 6.2-7.6 10.8-9.6" />
+    </svg>
+  );
+}
+
+/** Photoperiod trait — the sun. */
+export function PhotoperiodViewIcon({ className = '' }: IconProps) {
+  return (
+    <svg {...baseProps} className={className}>
+      <circle cx="12" cy="12" r="4.2" />
+      <path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7" />
+    </svg>
+  );
+}
+
 /** Grow difficulty — a seedling. */
 export function EaseViewIcon({ className = '' }: IconProps) {
   return (

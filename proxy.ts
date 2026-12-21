@@ -49,7 +49,9 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   // Skip static assets and image optimization; only HTML routes need identity.
+  // Media uploads are also excluded so Proxy does not buffer large bodies;
+  // the upload route checks the auth cookie itself.
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:png|jpg|jpeg|svg|webp|ico)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|api/reviews/media|.*\\.(?:png|jpg|jpeg|svg|webp|ico)$).*)',
   ],
 };

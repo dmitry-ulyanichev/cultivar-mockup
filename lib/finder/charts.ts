@@ -40,22 +40,23 @@ export const FLAVOR_COLORS: Record<string, string> = {
 export const OTHER_FLAVOR_COLOR = '#64748B';
 
 /**
- * Clockwise 8-effect dial: 12:00 Energetic → 4:30 Hungry → 6:00 Sleepy →
- * 10:30 Euphoric. The order is semantic (stimulating at the top, sedating at
- * the bottom), so it is fixed rather than alphabetical.
+ * Clockwise 8-effect dial: 12:00 Energetic, 3:00 Tingly, 6:00 Sleepy,
+ * 9:00 Euphoric. The order maps the new schema's two axes onto the dial:
+ * stimulating effects at the top, calm/sedated at the bottom, mental effects
+ * on the left and physical effects on the right.
  */
 export const EFFECT_CLOCK_ORDER = [
   'energetic',
-  'uplifted',
-  'creative',
-  'hungry',
+  'social',
+  'tingly',
+  'couch-lock',
   'sleepy',
-  'relaxed',
-  'happy',
+  'mellow',
   'euphoric',
+  'creative',
 ] as const;
 
-export const SECONDARY_EFFECT_KEYS = ['giggly', 'talkative'] as const;
+export const SECONDARY_EFFECT_KEYS = ['hungry', 'giggly'] as const;
 
 export const ALL_EFFECT_KEYS = [
   ...EFFECT_CLOCK_ORDER,
@@ -63,7 +64,12 @@ export const ALL_EFFECT_KEYS = [
 ];
 
 export const titleCase = (value: string) =>
-  value.length === 0 ? value : value[0].toUpperCase() + value.slice(1);
+  value
+    .split('-')
+    .map((part) =>
+      part.length === 0 ? part : part[0].toUpperCase() + part.slice(1)
+    )
+    .join('-');
 
 /**
  * Round a computed SVG coordinate before it reaches React.

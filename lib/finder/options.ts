@@ -79,15 +79,15 @@ export const FLAVOR_SWATCHES: Record<string, string> = {
  */
 export const EFFECT_SWATCHES: Record<string, string> = {
   energetic: '#F1DA9A',
-  uplifted: '#D8DA95',
   creative: '#89E2C4',
-  hungry: '#B1CCE9',
-  sleepy: '#4E5276',
-  relaxed: '#A0C3E8',
-  happy: '#7BE2BD',
+  social: '#A3D4DC',
   euphoric: '#D7D987',
+  tingly: '#7BE2BD',
+  mellow: '#A0C3E8',
+  'couch-lock': '#8C9ED9',
+  sleepy: '#4E5276',
+  hungry: '#B1CCE9',
   giggly: '#88D6CC',
-  talkative: '#A3D4DC',
 };
 
 export const FINDER_OPTIONS: Record<TraitType, FinderSpec> = {
@@ -116,8 +116,8 @@ export const FINDER_OPTIONS: Record<TraitType, FinderSpec> = {
     referenceQuestion: 'What effects did {name} give you?',
     multi: true,
     values: [
-      'energetic', 'euphoric', 'uplifted', 'happy', 'creative',
-      'talkative', 'giggly', 'hungry', 'relaxed', 'sleepy',
+      'energetic', 'creative', 'social', 'euphoric', 'tingly',
+      'mellow', 'couch-lock', 'sleepy', 'hungry', 'giggly',
     ].map((value) => ({
       value,
       label: titleCase(value),

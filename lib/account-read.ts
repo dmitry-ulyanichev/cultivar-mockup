@@ -9,6 +9,13 @@ import type { AuthUser } from '@/lib/auth';
  * queries assume the caller already decided that.
  */
 
+export interface PendingReviewMedia {
+  id: string;
+  type: 'photo' | 'video';
+  url: string;
+  caption: string | null;
+}
+
 export interface PendingReview {
   id: string;
   handle: string;
@@ -19,6 +26,7 @@ export interface PendingReview {
   body: string | null;
   sativaPerceivedPct: number | null;
   createdAt: string;
+  media: PendingReviewMedia[];
 }
 
 export async function getPendingReviews(limit = 50): Promise<PendingReview[]> {
@@ -48,6 +56,35 @@ export async function getPendingReviews(limit = 50): Promise<PendingReview[]> {
     [limit]
   );
 
+  if (rows.length === 0) return [];
+
+  const mediaRows = await query<{
+    id: string;
+    opinion_id: string;
+    type: string;
+    url: string;
+    caption: string | null;
+  }>(
+    `select id, opinion_id, type, url, caption
+       from opinion_media
+      where opinion_id = any($1::uuid[])
+        and deleted_at is null
+      order by created_at asc`,
+    [rows.map((row) => row.id)]
+  );
+
+  const mediaByOpinion = new Map<string, PendingReviewMedia[]>();
+  for (const item of mediaRows) {
+    const list = mediaByOpinion.get(item.opinion_id) ?? [];
+    list.push({
+      id: item.id,
+      type: item.type === 'image' ? 'photo' : 'video',
+      url: item.url,
+      caption: item.caption,
+    });
+    mediaByOpinion.set(item.opinion_id, list);
+  }
+
   return rows.map((row) => ({
     id: row.id,
     handle: row.handle,
@@ -58,6 +95,7 @@ export async function getPendingReviews(limit = 50): Promise<PendingReview[]> {
     body: row.body,
     sativaPerceivedPct: row.sativa_perceived_pct,
     createdAt: row.created_at.toISOString(),
+    media: mediaByOpinion.get(row.id) ?? [],
   }));
 }
 

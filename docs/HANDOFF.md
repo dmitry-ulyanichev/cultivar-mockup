@@ -1,6 +1,6 @@
 # StrainYard — Session Handoff
 
-**Written:** 2026-12-19
+**Written:** 2026-12-19 · **Updated:** 2026-12-21
 **Purpose:** carry context into a fresh session so no decisions are rediscovered.
 
 Read this first, then `docs/decisions.md`, `docs/data-model.md`, and the importer
@@ -87,8 +87,9 @@ advertises. Opening `127.0.0.1` previously broke hydration silently.
   the name when not supplied.
 - **Strain page review count:** the profile headline tier combines source `harvest_count` with approved user reviews; the reviews section shows approved member reviews only.
 - **Source aggregates instead of legacy opinions:** `strain_opinions` holds user-generated reviews only. The importer writes one `strain_source_stats` row per qualifying target strain containing `harvest_count`, `source_strain_id`, `criteria_version`, normalized value arrays (`rating_values` on 1–5, `sativa_values`, `ease_values`, `odor_values`, `duration_values`, non-outdoor `height_values`, `yield_indoor_m2_values`, `yield_indoor_plant_values`, `yield_plant_values`), and `trait_counts`. It upserts only changed rows, deletes stats for strains that no longer qualify, and never touches `strain_opinions`.
-- **Mapping highlights:** source rating 0–10 → `rating = raw / 2` (one decimal); `difficulty` Easy/Normal/Hard → easy/medium/hard; `smell_week3` Weak/No Smell → low, Normal → medium, Strong → high; `duration_wk` (or veg+flower) and `flower_weeks` feed type-aware duration weeks; `yield_g` → plant yield values; `room_size` m² parses to indoor g/m² values; `effects_positive`/`taste`/`effects_negative` become trait counts (`effect:*`, `flavor:*`, `side_effect:*`). Source reviews are not imported yet.
+- **Mapping highlights:** source rating 0–10 → `rating = raw / 2` (one decimal); `difficulty` Easy/Normal/Hard → easy/medium/hard; `smell_week3` Weak/No Smell → low, Normal → medium, Strong → high; `duration_wk` (or veg+flower) and `flower_weeks` feed type-aware duration weeks; `yield_g` → plant yield values; `room_size` m² parses to indoor g/m² values; `effects_positive`/`taste`/`effects_negative` become trait counts (`effect:*`, `flavor:*`, `side_effect:*`) after vocabulary normalization. Source reviews are not imported yet.
 - **Flavor vocabulary:** the importer normalizes taste labels before writing `trait_counts`, storing expected values rather than sampling so syncs stay deterministic. Renames: `Diesel`→`fuel`, `Flowery`→`floral`, `Pungent`→`skunk`. Conversions: `Cream` → `buttery` + 0.5 `sweet`; `Caramel` → 0.7 `candy` + 0.3 `sweet` + 0.3 `buttery`; `Tropical` spreads over fruity/sweet/citrus/berries using the strain's own counts (`K = 4`, prior 55/25/15/5). `flavor:cream`, `flavor:caramel`, and `flavor:tropical` never reach `strain_source_stats` or `strain_traits`; the finder options and chart colors list the same catalog flavors.
+- **Effect vocabulary:** the importer maps positive effects onto the catalog vocabulary before writing `trait_counts`: the eight chart effects (`energetic`, `creative`, `social`, `euphoric`, `tingly`, `mellow`, `couch-lock`, `sleepy`) plus the two mention-only effects (`hungry`, `giggly`). Fixed mappings handle Energetic, Euphoric, Talkative→Social, Sleepy, Creative and Hungry; Happy, Uplifted, Relaxed and Giggly are split from the strain's mention-weighted balance on the mental↔physical and calm/sedated↔upbeat/motivated axes (fixed weights plus raw context mentions form the snapshot; probabilistic outputs never feed back). Relaxed yields mostly Mellow and a Couch-Lock share that grows sharply with sedation/physical skew and can outweigh Mellow in strongly sedated strains; Happy and Giggly shift toward Tingly under sedation. Expected weights are stored, not sampled, and the old labels (`happy`, `uplifted`, `talkative`, `relaxed`) never reach `strain_source_stats` or `strain_traits`.
 - **Aggregates:** `refresh_strain_aggregates(strain_id)` (initially migration 0009, extended by `0010_indoor_height.sql`, replaced for source stats by `0011_source_aggregates.sql`) combines `strain_source_stats` value arrays/trait counts with approved `origin = 'user'` opinions at equal per-value weight. It updates `strains` catalog columns and `strain_traits`, with `height_cm` excluding outdoor samples. It is called by the importer for affected strains and by `lib/review-moderation.ts` on approval. Any future approved-review edit, hide, restore, or deletion path must call it too.
 - **Chart distributions:** `lib/strain-distributions.ts` builds chart samples from approved user opinions plus the `strain_source_stats` arrays, so removing legacy opinions does not remove source-side ridge data.
 - **Not populated yet:** `strains.short_note`, `tags`, `popularity_views`, and
@@ -148,22 +149,29 @@ The module most likely to be worked on next, so its shape is worth stating preci
   Huber-adjusted sativa ratio, not the star rating. The similar-strains list
   shows five strains (six cards when compared with the profile strain) and has
   the same list/chart-by-chart switcher as Ranked Matches.
-- **Trait icons and highlight badges.** Finder flavor/effect pills and the
-  flying pill use `FlavorIcon` (`app/finder/flavor-icons.tsx`) and `EffectIcon`
-  (`app/finder/effect-icons.tsx`): inline 24-unit SVG glyphs with 1.8 rounded
-  strokes. Flavors keep their chart swatch color; effects use
+- **Trait icons and highlight badges.** Finder flavor/effect pills, the
+  flying pill, and the selected-value summary rows use `FlavorIcon`
+  (`app/finder/flavor-icons.tsx`) and `EffectIcon` (`app/finder/effect-icons.tsx`):
+  inline 24-unit SVG glyphs with 1.8 rounded strokes; summary rows show each
+  glyph before its label with spacing instead of commas, plus balance and
+  seed-type scope glyphs, and use a pencil icon for the Edit action once a
+  value is chosen. Flavors keep their chart swatch color; effects use
   `EFFECT_SWATCHES` in `lib/finder/options.ts`. The finder displays effects in
-  the fixed order Energetic, Euphoric, Uplifted, Happy, Creative, Talkative,
-  Giggly, Hungry, Relaxed, Sleepy (the radar chart's `EFFECT_CLOCK_ORDER` is
-  separate). `app/finder/row-highlights.tsx` renders collapsed-row differences
-  as neutral-grey glyphs in status rings: pulsing leaf for strong/more, thin
-  static leaf for moderate notes, pulsing rose for low/less, and a weak-grey
-  struck circle for none. Effects, flavors, and other traits form divider-
-  separated groups ordered strong → weaker → none; rows use a fixed grid so
-  badges start at the same x and are vertically centred. The profile's Similar
-  Strains list reuses `HighlightBadge` with mapped note glyphs (positive green
-  pulse, negative rose pulse, neutral thin grey ring) and note tooltips. Static
-  icon sheets live at `docs/strainyard-icons.html` and `docs/flavor-icons.html`.
+  the fixed order Energetic, Creative, Social, Euphoric, Tingly, Mellow,
+  Couch-Lock, Sleepy, Hungry, Giggly. The radar chart's `EFFECT_CLOCK_ORDER` is
+  the eight chart effects arranged clockwise as Energetic, Social, Tingly,
+  Couch-Lock, Sleepy, Mellow, Euphoric, Creative; Hungry and Giggly appear as
+  mention-only effects below the chart. `app/finder/row-highlights.tsx`
+  renders collapsed-row differences under the strain info block as 14 px
+  neutral-grey glyphs in status rings: pulsing leaf for strong/more, thin
+  static leaf for moderate notes, pulsing rose for low/less, and a red struck
+  circle around a weak-grey glyph for none. Effects, flavors, and other traits
+  form divider-separated groups ordered strong → weaker → none. The profile's
+  Similar Strains list reuses
+  `HighlightBadge` under the strain info block with mapped note glyphs
+  (positive green pulse, negative rose pulse, neutral thin grey ring) and note
+  tooltips. Static icon sheets live at `docs/strainyard-icons.html` and
+  `docs/flavor-icons.html`.
 
 ## Naming
 

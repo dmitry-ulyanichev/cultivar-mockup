@@ -20,6 +20,9 @@ next-env.d.ts
 /build
 dist/
 
+# local uploaded media
+/.data/
+
 # misc
 .DS_Store
 *.pem

@@ -3,6 +3,9 @@ import type { PoolClient } from 'pg';
 import { getPool, query } from '@/lib/db';
 import { getAuthUser, type AuthUser } from '@/lib/auth';
 import { reviewWithAi } from '@/lib/moderation';
+import { FINDER_OPTIONS } from '@/lib/finder/options';
+import { captionFromFilename, MEDIA_LIMITS } from '@/lib/media-upload';
+import { deleteMediaFile } from '@/lib/media-storage';
 
 /**
  * Review submission and the promotion of finder drafts.
@@ -22,6 +25,10 @@ export interface ReviewDraft {
   dislikedTraits: string[];
 }
 
+export type ReviewEnvironment = 'indoor' | 'outdoor' | 'greenhouse';
+export type ReviewDifficulty = 'easy' | 'medium' | 'hard';
+export type ReviewOdor = 'low' | 'medium' | 'high';
+
 export interface ReviewInput {
   breederSlug: string;
   strainSlug: string;
@@ -30,6 +37,14 @@ export interface ReviewInput {
   sativaPerceivedPct: number | null;
   likedTraits: string[];
   dislikedTraits: string[];
+  environment: ReviewEnvironment | null;
+  growDifficulty: ReviewDifficulty | null;
+  odorLevel: ReviewOdor | null;
+  durationWeeks: number | null;
+  yieldGPlant: number | null;
+  matureHeightCm: number | null;
+  /** Staged upload ids plus any still-selected media from a rejected review. */
+  mediaIds: string[];
 }
 
 export type SubmitResult =
@@ -45,7 +60,19 @@ async function validTraitKeys(keys: string[]): Promise<Set<string>> {
     [keys]
   );
 
-  return new Set(rows.map((row) => row.trait_key));
+  const valid = new Set(rows.map((row) => row.trait_key));
+
+  // Flavor and effect answers come from the fixed finder vocabulary even when
+  // a particular strain's catalog row has no weight for that note yet.
+  const known = [
+    ...FINDER_OPTIONS.flavor.values.map((value) => `flavor:${value.value}`),
+    ...FINDER_OPTIONS.effects.values.map((value) => `effect:${value.value}`),
+  ];
+  for (const key of keys) {
+    if (known.includes(key)) valid.add(key);
+  }
+
+  return valid;
 }
 
 /**
@@ -92,6 +119,15 @@ export async function getReviewDraft(
   };
 }
 
+export interface OwnReviewMedia {
+  id: string;
+  type: 'photo' | 'video';
+  url: string;
+  caption: string | null;
+  stage: string | null;
+  durationSeconds: number | null;
+}
+
 export interface OwnReview {
   id: string;
   status: string;
@@ -100,6 +136,14 @@ export interface OwnReview {
   sativaPerceivedPct: number | null;
   likedTraits: string[];
   rejectionReason: string | null;
+  environment: ReviewEnvironment | null;
+  growDifficulty: ReviewDifficulty | null;
+  odorLevel: ReviewOdor | null;
+  durationWeeks: number | null;
+  yieldGPlant: number | null;
+  matureHeightCm: number | null;
+  createdAt: string;
+  media: OwnReviewMedia[];
 }
 
 /**
@@ -119,12 +163,25 @@ export async function getOwnReview(
     body: string | null;
     sativa_perceived_pct: number | null;
     ai_verdict: { reason?: string } | null;
+    environment: ReviewEnvironment | null;
+    grow_difficulty: ReviewDifficulty | null;
+    odor_level: ReviewOdor | null;
+    cycle_days: number | null;
+    flower_days: number | null;
+    yield_g_per_plant: string | null;
+    mature_height_cm: string | null;
+    created_at: Date;
+    seed_type: string | null;
   }>(
-    `select id, status, rating, body, sativa_perceived_pct, ai_verdict
-       from strain_opinions
-      where profile_id = $1
-        and strain_id = $2
-        and deleted_at is null
+    `select o.id, o.status, o.rating, o.body, o.sativa_perceived_pct,
+            o.ai_verdict, o.environment, o.grow_difficulty, o.odor_level,
+            o.cycle_days, o.flower_days, o.yield_g_per_plant,
+            o.mature_height_cm, o.created_at, s.seed_type
+       from strain_opinions o
+       join strains s on s.id = o.strain_id
+      where o.profile_id = $1
+        and o.strain_id = $2
+        and o.deleted_at is null
       limit 1`,
     [user.profileId, strainId]
   );
@@ -132,11 +189,31 @@ export async function getOwnReview(
   const row = rows[0];
   if (!row) return null;
 
-  const traits = await query<{ trait_key: string }>(
-    `select trait_key from opinion_traits
-      where opinion_id = $1 and sentiment = 'liked'`,
-    [row.id]
-  );
+  const [traits, media] = await Promise.all([
+    query<{ trait_key: string }>(
+      `select trait_key from opinion_traits
+        where opinion_id = $1 and sentiment = 'liked'`,
+      [row.id]
+    ),
+    query<{
+      id: string;
+      type: string;
+      url: string;
+      caption: string | null;
+      stage: string | null;
+      duration_seconds: string | null;
+    }>(
+      `select id, type, url, caption, stage, duration_seconds
+         from opinion_media
+        where opinion_id = $1
+          and deleted_at is null
+        order by created_at asc`,
+      [row.id]
+    ),
+  ]);
+
+  const durationDays =
+    row.seed_type === 'Autoflower' ? row.cycle_days : row.flower_days;
 
   return {
     id: row.id,
@@ -146,6 +223,23 @@ export async function getOwnReview(
     sativaPerceivedPct: row.sativa_perceived_pct,
     likedTraits: traits.map((trait) => trait.trait_key),
     rejectionReason: row.ai_verdict?.reason ?? null,
+    environment: row.environment,
+    growDifficulty: row.grow_difficulty,
+    odorLevel: row.odor_level,
+    durationWeeks:
+      durationDays === null ? null : Math.round((durationDays / 7) * 10) / 10,
+    yieldGPlant: row.yield_g_per_plant === null ? null : Number(row.yield_g_per_plant),
+    matureHeightCm: row.mature_height_cm === null ? null : Number(row.mature_height_cm),
+    createdAt: row.created_at.toISOString(),
+    media: media.map((item) => ({
+      id: item.id,
+      type: item.type === 'image' ? 'photo' : 'video',
+      url: item.url,
+      caption: item.caption,
+      stage: item.stage,
+      durationSeconds:
+        item.duration_seconds === null ? null : Number(item.duration_seconds),
+    })),
   };
 }
 
@@ -153,8 +247,8 @@ export async function submitReview(input: ReviewInput): Promise<SubmitResult> {
   const user = await getAuthUser();
   if (!user) return { ok: false, error: 'unauthenticated' };
 
-  const strains = await query<{ id: string }>(
-    `select s.id
+  const strains = await query<{ id: string; seed_type: string | null }>(
+    `select s.id, s.seed_type
        from strains s
        join breeders b on b.id = s.breeder_id
       where b.slug = $1 and s.slug = $2`,
@@ -163,6 +257,15 @@ export async function submitReview(input: ReviewInput): Promise<SubmitResult> {
 
   const strainId = strains[0]?.id;
   if (!strainId) return { ok: false, error: 'not_found' };
+
+  // Duration is stored on the clock that matches the strain's seed type:
+  // seed-to-harvest days for autoflowers, flowering days for photoperiods.
+  const durationDays =
+    input.durationWeeks === null
+      ? null
+      : Math.max(1, Math.round(input.durationWeeks * 7));
+  const cycleDays = strains[0].seed_type === 'Autoflower' ? durationDays : null;
+  const flowerDays = strains[0].seed_type === 'Autoflower' ? null : durationDays;
 
   const existing = await query<{ id: string; status: string }>(
     `select id, status from strain_opinions
@@ -192,6 +295,7 @@ export async function submitReview(input: ReviewInput): Promise<SubmitResult> {
   const status = verdict.outcome === 'reject' ? 'rejected' : 'pending';
 
   const client = await getPool().connect();
+  const droppedStorageKeys: string[] = [];
 
   try {
     await client.query('begin');
@@ -209,6 +313,13 @@ export async function submitReview(input: ReviewInput): Promise<SubmitResult> {
                 rating = $3,
                 body = $4,
                 sativa_perceived_pct = $5,
+                environment = $6,
+                grow_difficulty = $7,
+                odor_level = $8,
+                cycle_days = $9,
+                flower_days = $10,
+                yield_g_per_plant = $11,
+                mature_height_cm = $12,
                 version = version + 1,
                 ai_verdict = null
           where id = $1
@@ -219,6 +330,13 @@ export async function submitReview(input: ReviewInput): Promise<SubmitResult> {
           input.rating,
           input.body,
           input.sativaPerceivedPct,
+          input.environment,
+          input.growDifficulty,
+          input.odorLevel,
+          cycleDays,
+          flowerDays,
+          input.yieldGPlant,
+          input.matureHeightCm,
         ]
       );
 
@@ -234,8 +352,9 @@ export async function submitReview(input: ReviewInput): Promise<SubmitResult> {
       const opinion = await client.query<{ id: string }>(
         `insert into strain_opinions (
            strain_id, profile_id, user_id, origin, status, rating, body,
-           sativa_perceived_pct
-         ) values ($1, $2, $3, 'user', $4, $5, $6, $7)
+           sativa_perceived_pct, environment, grow_difficulty, odor_level,
+           cycle_days, flower_days, yield_g_per_plant, mature_height_cm
+         ) values ($1, $2, $3, 'user', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
          returning id`,
         [
           strainId,
@@ -245,11 +364,107 @@ export async function submitReview(input: ReviewInput): Promise<SubmitResult> {
           input.rating,
           input.body,
           input.sativaPerceivedPct,
+          input.environment,
+          input.growDifficulty,
+          input.odorLevel,
+          cycleDays,
+          flowerDays,
+          input.yieldGPlant,
+          input.matureHeightCm,
         ]
       );
 
       opinionId = opinion.rows[0].id;
       contentVersion = 1;
+    }
+
+    // Media: staged uploads are promoted with the same id so their public URL
+    // (`/api/media/<id>`) stays valid before and after submission. On a
+    // rejected-review retry, previously attached media may be kept or dropped.
+    const mediaIds = Array.from(new Set(input.mediaIds))
+      .filter((id) =>
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          id
+        )
+      )
+      .slice(0, MEDIA_LIMITS.maxFiles);
+
+    const staged = mediaIds.length
+      ? (
+          await client.query<{
+            id: string;
+            type: string;
+            mime_type: string;
+            storage_key: string;
+            original_name: string | null;
+          }>(
+            `select id, type, mime_type, storage_key, original_name
+               from review_media_uploads
+              where id = any($1::uuid[])
+                and profile_id = $2
+              for update`,
+            [mediaIds, user.profileId]
+          )
+        ).rows
+      : [];
+
+    if (prior) {
+      const priorMedia = await client.query<{ id: string }>(
+        `select id from opinion_media
+          where opinion_id = $1 and deleted_at is null`,
+        [opinionId]
+      );
+      const priorIds = new Set(priorMedia.rows.map((row) => row.id));
+      const keepExistingIds = mediaIds.filter((id) => priorIds.has(id));
+
+      const removed = await client.query<{ storage_key: string | null }>(
+        `delete from opinion_media
+          where opinion_id = $1
+            and deleted_at is null
+            and not (id = any($2::uuid[]))
+          returning storage_key`,
+        [opinionId, keepExistingIds]
+      );
+      for (const row of removed.rows) {
+        if (row.storage_key) droppedStorageKeys.push(row.storage_key);
+      }
+
+      if (keepExistingIds.length > 0) {
+        await client.query(
+          `update opinion_media
+              set status = 'pending', ai_verdict = null
+            where opinion_id = $1
+              and id = any($2::uuid[])`,
+          [opinionId, keepExistingIds]
+        );
+      }
+    }
+
+    for (const upload of staged) {
+      await client.query(
+        `insert into opinion_media (
+           id, opinion_id, type, url, poster_url, caption, stage,
+           duration_seconds, status, storage_key, mime_type
+         ) values ($1, $2, $3::media_type, $4, null, $5, null, null, 'pending', $6, $7)`,
+        [
+          upload.id,
+          opinionId,
+          upload.type,
+          `/api/media/${upload.id}`,
+          upload.original_name ? captionFromFilename(upload.original_name) : null,
+          upload.storage_key,
+          upload.mime_type,
+        ]
+      );
+    }
+
+    if (staged.length > 0) {
+      await client.query(
+        `delete from review_media_uploads
+          where id = any($1::uuid[])
+            and profile_id = $2`,
+        [staged.map((row) => row.id), user.profileId]
+      );
     }
 
     const valid = await validTraitKeys([
@@ -294,6 +509,10 @@ export async function submitReview(input: ReviewInput): Promise<SubmitResult> {
     );
 
     await client.query('commit');
+
+    await Promise.all(
+      droppedStorageKeys.map((key) => deleteMediaFile(key).catch(() => {}))
+    );
 
     return {
       ok: true,

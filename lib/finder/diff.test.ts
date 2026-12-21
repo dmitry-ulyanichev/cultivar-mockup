@@ -11,12 +11,12 @@ const existing = (
 test('a first Apply is all additions with sequential ranks', () => {
   const diff = diffCriteria([], [
     { type: 'flavor', values: ['mint'] },
-    { type: 'effects', values: ['relaxed'] },
+    { type: 'effects', values: ['mellow'] },
   ]);
 
   assert.deepEqual(diff.added, [
     { traitKey: 'flavor', values: ['mint'], selectionRank: 0 },
-    { traitKey: 'effects', values: ['relaxed'], selectionRank: 1 },
+    { traitKey: 'effects', values: ['mellow'], selectionRank: 1 },
   ]);
   assert.equal(diff.updated.length, 0);
   assert.equal(diff.removed.length, 0);
@@ -24,10 +24,10 @@ test('a first Apply is all additions with sequential ranks', () => {
 
 test('new ranks continue after the highest existing rank', () => {
   const diff = diffCriteria(
-    [existing('flavor', ['mint'], 0), existing('effects', ['relaxed'], 7)],
+    [existing('flavor', ['mint'], 0), existing('effects', ['mellow'], 7)],
     [
       { type: 'flavor', values: ['mint'] },
-      { type: 'effects', values: ['relaxed'] },
+      { type: 'effects', values: ['mellow'] },
       { type: 'height', values: ['tent'] },
     ]
   );
@@ -72,8 +72,8 @@ test('value order is not a change', () => {
 
 test('dropped traits are removals carrying their previous values', () => {
   const diff = diffCriteria(
-    [existing('flavor', ['mint'], 0), existing('effects', ['relaxed'], 1)],
-    [{ type: 'effects', values: ['relaxed'] }]
+    [existing('flavor', ['mint'], 0), existing('effects', ['mellow'], 1)],
+    [{ type: 'effects', values: ['mellow'] }]
   );
 
   assert.deepEqual(diff.removed, [{ traitKey: 'flavor', values: ['mint'] }]);
@@ -85,7 +85,7 @@ test('mixed changes are reported together', () => {
   const diff = diffCriteria(
     [
       existing('flavor', ['mint'], 0),
-      existing('effects', ['relaxed'], 1),
+      existing('effects', ['mellow'], 1),
       existing('height', ['tent'], 2),
     ],
     [
@@ -99,7 +99,7 @@ test('mixed changes are reported together', () => {
     { traitKey: 'flavor', values: ['mint', 'pine'], selectionRank: 0 },
   ]);
   assert.deepEqual(diff.removed, [
-    { traitKey: 'effects', values: ['relaxed'] },
+    { traitKey: 'effects', values: ['mellow'] },
   ]);
   assert.deepEqual(diff.added, [
     { traitKey: 'low-odor', values: [], selectionRank: 3 },
@@ -108,7 +108,7 @@ test('mixed changes are reported together', () => {
 
 test('clearing every criterion removes all of them', () => {
   const diff = diffCriteria(
-    [existing('flavor', ['mint'], 0), existing('effects', ['relaxed'], 1)],
+    [existing('flavor', ['mint'], 0), existing('effects', ['mellow'], 1)],
     []
   );
 

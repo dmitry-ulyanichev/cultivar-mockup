@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { getAuthUser } from '@/lib/auth';
+import { authPath, postAuthRedirect, safeNextPath } from '@/lib/auth-next';
 import { AuthForm } from './auth-form';
 
 /**
@@ -34,6 +35,7 @@ function LockIcon({ className = '' }: { className?: string }) {
 
 type AuthSearchParams = Promise<{
   error?: string | string[] | undefined;
+  next?: string | string[] | undefined;
 }>;
 
 const OAUTH_ERROR_MESSAGES: Record<string, string> = {
@@ -82,19 +84,26 @@ function AppleIcon() {
 const socialButton =
   'flex min-h-[44px] w-full items-center justify-center gap-2.5 rounded-lg border border-white/[0.12] bg-ink-950 px-4 py-2.5 text-sm font-medium text-mist-100 transition-colors hover:border-white/25 hover:bg-ink-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-leaf-300/60';
 
-function SocialLogin({ mode }: { mode: 'login' | 'register' }) {
+function SocialLogin({
+  mode,
+  nextPath,
+}: {
+  mode: 'login' | 'register';
+  nextPath?: string;
+}) {
+  const nextQuery = nextPath ? `&next=${encodeURIComponent(nextPath)}` : '';
   return (
     <div className="flex flex-col gap-3">
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         <a
-          href={`/auth/oauth/google?mode=${mode}`}
+          href={`/auth/oauth/google?mode=${mode}${nextQuery}`}
           className={socialButton}
         >
           <GoogleIcon />
           Continue with Google
         </a>
         <a
-          href={`/auth/oauth/apple?mode=${mode}`}
+          href={`/auth/oauth/apple?mode=${mode}${nextQuery}`}
           className={socialButton}
         >
           <AppleIcon />
@@ -121,10 +130,12 @@ async function AuthContent({
   mode: 'login' | 'register';
   searchParams?: AuthSearchParams;
 }) {
-  const user = await getAuthUser();
-  if (user) redirect('/account');
-
   const query = searchParams ? await searchParams : {};
+  const nextPath = safeNextPath(query.next) ?? undefined;
+
+  const user = await getAuthUser();
+  if (user) redirect(postAuthRedirect(nextPath));
+
   const errorCode = typeof query.error === 'string' ? query.error : null;
   const oauthError = errorCode
     ? (OAUTH_ERROR_MESSAGES[errorCode] ?? OAUTH_ERROR_MESSAGES.oauth_failed)
@@ -166,7 +177,7 @@ async function AuthContent({
           className="grid grid-cols-2 gap-1 rounded-lg border border-white/[0.08] bg-ink-950 p-1"
         >
           <Link
-            href="/auth/register"
+            href={authPath('register', nextPath)}
             role="tab"
             aria-selected={mode === 'register'}
             className={tabClass(mode === 'register')}
@@ -174,7 +185,7 @@ async function AuthContent({
             Create account
           </Link>
           <Link
-            href="/auth/login"
+            href={authPath('login', nextPath)}
             role="tab"
             aria-selected={mode === 'login'}
             className={tabClass(mode === 'login')}
@@ -192,9 +203,9 @@ async function AuthContent({
           </p>
         )}
 
-        <SocialLogin mode={mode} />
+        <SocialLogin mode={mode} nextPath={nextPath} />
 
-        <AuthForm mode={mode} />
+        <AuthForm mode={mode} nextPath={nextPath} />
       </section>
     </div>
   );

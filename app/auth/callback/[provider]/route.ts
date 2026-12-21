@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { isSecureRequest } from '@/lib/cookies';
+import { safeNextPath } from '@/lib/auth-next';
 import { loginWithOAuth } from '@/lib/account';
 import {
   consumeOAuthState,
@@ -88,12 +89,15 @@ async function handleCallback(
 
   clearStateCookie(cookieStore, provider, request);
 
+  const nextPath = safeNextPath(consumed?.nextPath) ?? undefined;
+
   const fail = (error: string) => {
     const target = new URL(
       mode === 'register' ? '/auth/register' : '/auth/login',
       request.url
     );
     target.searchParams.set('error', error);
+    if (nextPath) target.searchParams.set('next', nextPath);
     return NextResponse.redirect(target);
   };
 
@@ -160,7 +164,9 @@ async function handleCallback(
   }
 
   revalidatePath('/', 'layout');
-  return NextResponse.redirect(new URL('/account', request.url));
+  return NextResponse.redirect(
+    new URL(nextPath ?? '/account', request.url)
+  );
 }
 
 export async function GET(

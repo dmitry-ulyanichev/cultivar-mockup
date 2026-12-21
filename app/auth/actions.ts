@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { login, register } from '@/lib/account';
 import { destroyAuthSession } from '@/lib/auth';
+import { postAuthRedirect } from '@/lib/auth-next';
 
 /**
  * Auth actions.
@@ -50,7 +51,7 @@ export async function registerAction(
   }
 
   revalidatePath('/', 'layout');
-  redirect('/account');
+  redirect(postAuthRedirect(formData.get('next')));
 }
 
 export async function loginAction(
@@ -71,7 +72,7 @@ export async function loginAction(
   }
 
   revalidatePath('/', 'layout');
-  redirect('/account');
+  redirect(postAuthRedirect(formData.get('next')));
 }
 
 export async function signOutAction(): Promise<void> {

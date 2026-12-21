@@ -2,7 +2,12 @@
 
 import { revalidatePath } from 'next/cache';
 import { strainPath } from '@/lib/strain-url';
-import { submitReview } from '@/lib/reviews';
+import {
+  submitReview,
+  type ReviewDifficulty,
+  type ReviewEnvironment,
+  type ReviewOdor,
+} from '@/lib/reviews';
 
 /**
  * Review submission action.
@@ -19,6 +24,12 @@ export interface ReviewFormState {
 const asText = (value: FormDataEntryValue | null) =>
   typeof value === 'string' ? value.trim() : '';
 
+function asNumber(raw: string): number | null {
+  if (!raw) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : null;
+}
+
 export async function submitReviewAction(
   _prev: ReviewFormState,
   formData: FormData
@@ -28,24 +39,76 @@ export async function submitReviewAction(
   const rawRating = asText(formData.get('rating'));
   const body = asText(formData.get('body')) || null;
 
-  const rating = rawRating ? Number(rawRating) : null;
-  if (rating !== null && (Number.isNaN(rating) || rating < 1 || rating > 5)) {
-    return { status: 'error', message: 'Rating must be between 1 and 5.' };
+  const rating = asNumber(rawRating);
+  if (rating === null || rating < 1 || rating > 5) {
+    return {
+      status: 'error',
+      message: 'Select a 1 to 5 star rating before submitting.',
+    };
   }
 
   const rawSativa = asText(formData.get('sativaPerceivedPct'));
-  const sativaParsed = rawSativa ? Number(rawSativa) : null;
+  const sativaParsed = asNumber(rawSativa);
   const sativaPerceivedPct =
-    sativaParsed !== null &&
-    !Number.isNaN(sativaParsed) &&
-    sativaParsed >= 0 &&
-    sativaParsed <= 100
-      ? sativaParsed
+    sativaParsed !== null && sativaParsed >= 0 && sativaParsed <= 100
+      ? Math.round(sativaParsed)
       : null;
 
-  const likedTraits = formData
-    .getAll('likedTraits')
+  const mediaIds = formData
+    .getAll('mediaId')
     .filter((value): value is string => typeof value === 'string');
+
+  const flavors = formData
+    .getAll('flavor')
+    .filter((value): value is string => typeof value === 'string');
+  const effects = formData
+    .getAll('effect')
+    .filter((value): value is string => typeof value === 'string');
+
+  const likedTraits = [
+    ...flavors.map((value) => `flavor:${value}`),
+    ...effects.map((value) => `effect:${value}`),
+  ];
+
+  const environmentRaw = asText(formData.get('environment')).toLowerCase();
+  const environment: ReviewEnvironment | null =
+    environmentRaw === 'indoor' ||
+    environmentRaw === 'outdoor' ||
+    environmentRaw === 'greenhouse'
+      ? environmentRaw
+      : null;
+
+  const difficultyRaw = asText(formData.get('growDifficulty')).toLowerCase();
+  const growDifficulty: ReviewDifficulty | null =
+    difficultyRaw === 'easy' ||
+    difficultyRaw === 'medium' ||
+    difficultyRaw === 'hard'
+      ? difficultyRaw
+      : null;
+
+  const odorRaw = asText(formData.get('odorLevel')).toLowerCase();
+  const odorLevel: ReviewOdor | null =
+    odorRaw === 'low' || odorRaw === 'medium' || odorRaw === 'high'
+      ? odorRaw
+      : null;
+
+  const rawDuration = asNumber(asText(formData.get('durationWeeks')));
+  const durationWeeks =
+    rawDuration !== null && rawDuration >= 1 && rawDuration <= 52
+      ? rawDuration
+      : null;
+
+  const rawYield = asNumber(asText(formData.get('yieldGPlant')));
+  const yieldGPlant =
+    rawYield !== null && rawYield >= 0 && rawYield <= 10000 ? rawYield : null;
+
+  const rawHeight = asNumber(asText(formData.get('matureHeightCm')));
+  const matureHeightCm =
+    rawHeight !== null && rawHeight >= 1 && rawHeight <= 1000 ? rawHeight : null;
+
+  // Grow-only answers only make sense when a cultivation environment was
+  // chosen. If the reviewer skipped grow questions, clear the whole block.
+  const grew = environment !== null;
 
   const result = await submitReview({
     breederSlug,
@@ -55,6 +118,13 @@ export async function submitReviewAction(
     sativaPerceivedPct,
     likedTraits,
     dislikedTraits: [],
+    environment,
+    growDifficulty: grew ? growDifficulty : null,
+    odorLevel: grew ? odorLevel : null,
+    durationWeeks: grew ? durationWeeks : null,
+    yieldGPlant: grew ? yieldGPlant : null,
+    matureHeightCm: grew ? matureHeightCm : null,
+    mediaIds,
   });
 
   if (!result.ok) {

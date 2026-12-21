@@ -1,6 +1,8 @@
 import Link from 'next/link';
 import { getAuthUser } from '@/lib/auth';
-import { getOwnReview, getReviewDraft } from '@/lib/reviews';
+import { authPath } from '@/lib/auth-next';
+import { getOwnReview, type OwnReview } from '@/lib/reviews';
+import { strainReviewPath } from '@/lib/strain-url';
 import type { PublicReview } from '@/lib/reviews-read';
 import {
   formatDisplayDate,
@@ -8,14 +10,13 @@ import {
   formatMediaStage,
 } from '@/lib/strain-display';
 import { ReviewMediaStrip, type GalleryMediaItem } from './media-gallery';
-import { ReviewForm } from './review-form';
 
 /**
- * Reviews section.
+ * Reviews section, ported from the mockup's StrainReviewsSection.
  *
- * Split out so the auth cookie and the per-user draft are read inside Suspense
- * territory, keeping the strain's public profile cacheable. Approved reviews
- * are passed in from the page; the form depends on who is signed in.
+ * Shows the CTA to the dedicated review page, the signed-in author's pending
+ * submission (visible only to them), and the approved community reviews.
+ * Split into its own Suspense-friendly module because it reads the auth cookie.
  */
 
 interface Props {
@@ -25,7 +26,7 @@ interface Props {
   strainSlug: string;
   reviews: PublicReview[];
   reviewCount: number;
-  traits: { traitKey: string; label: string }[];
+  seedType: string | null;
 }
 
 function PenIcon({ className = '' }: { className?: string }) {
@@ -59,13 +60,103 @@ function StarIcon({ className = '' }: { className?: string }) {
   );
 }
 
+function ClockIcon({ className = '' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  );
+}
+
 function handleLabel(handle: string): string {
   return handle.startsWith('@') ? handle : `@${handle}`;
 }
 
-function traitLabel(key: string): string {
-  const label = key.split(':')[1] ?? key;
-  return label.replace(/-/g, ' ');
+const titleCase = (value: string) =>
+  value.length > 0 ? value[0].toUpperCase() + value.slice(1) : value;
+
+const humanize = (value: string) => titleCase(value.replace(/-/g, ' '));
+
+function formatBalance(sativaPercent: number): string {
+  if (sativaPercent >= 45 && sativaPercent <= 55) return 'Balanced (50/50)';
+  if (sativaPercent > 55) return `${sativaPercent}% Sativa`;
+  return `${100 - sativaPercent}% Indica`;
+}
+
+function splitLikedTraits(keys: string[]) {
+  const flavors: string[] = [];
+  const effects: string[] = [];
+  for (const key of keys) {
+    if (key.startsWith('flavor:')) flavors.push(humanize(key.slice(7)));
+    else if (key.startsWith('effect:')) effects.push(humanize(key.slice(7)));
+  }
+  return { flavors, effects };
+}
+
+function formatOdor(odor: string | null): string | null {
+  if (odor === 'low') return 'Weak odor';
+  if (odor === 'medium') return 'Medium odor';
+  if (odor === 'high') return 'Strong odor';
+  return null;
+}
+
+function structuredLines(input: {
+  likedTraits: string[];
+  sativaPerceivedPct: number | null;
+  environment: string | null;
+  growDifficulty: string | null;
+  odorLevel: string | null;
+  cycleDays: number | null;
+  flowerDays: number | null;
+  yieldGPlant: number | null;
+  matureHeightCm: number | null;
+}): { smokeLine: string[]; growLine: string[] } {
+  const { flavors, effects } = splitLikedTraits(input.likedTraits);
+  const smokeLine: string[] = [];
+  const growLine: string[] = [];
+
+  if (flavors.length > 0) smokeLine.push(`Flavors: ${flavors.join(', ')}`);
+  if (effects.length > 0) smokeLine.push(`Effects: ${effects.join(', ')}`);
+  if (input.sativaPerceivedPct !== null) {
+    smokeLine.push(formatBalance(input.sativaPerceivedPct));
+  }
+
+  if (input.environment) growLine.push(titleCase(input.environment));
+  if (input.growDifficulty) {
+    growLine.push(`${titleCase(input.growDifficulty)} grow`);
+  }
+  const durationDays = input.cycleDays ?? input.flowerDays;
+  if (durationDays !== null) {
+    growLine.push(`${Math.round((durationDays / 7) * 10) / 10} wks`);
+  }
+  if (input.yieldGPlant !== null) {
+    growLine.push(`${Math.round(input.yieldGPlant)} g/plant`);
+  }
+  if (input.matureHeightCm !== null) {
+    growLine.push(`${Math.round(input.matureHeightCm)} cm`);
+  }
+  const odor = formatOdor(input.odorLevel);
+  if (odor) growLine.push(odor);
+
+  return { smokeLine, growLine };
+}
+
+function durationDaysFor(
+  seedType: string | null,
+  cycleDays: number | null,
+  flowerDays: number | null
+): number | null {
+  return seedType === 'Autoflower' ? cycleDays : flowerDays;
 }
 
 function reviewMedia(review: PublicReview): GalleryMediaItem[] {
@@ -86,6 +177,84 @@ function reviewMedia(review: PublicReview): GalleryMediaItem[] {
   }));
 }
 
+function PendingReviewCard({
+  handle,
+  own,
+  seedType,
+}: {
+  handle: string;
+  own: OwnReview;
+  seedType: string | null;
+}) {
+  const durationDays =
+    own.durationWeeks === null ? null : Math.round(own.durationWeeks * 7);
+  const { smokeLine, growLine } = structuredLines({
+    likedTraits: own.likedTraits,
+    sativaPerceivedPct: own.sativaPerceivedPct,
+    environment: own.environment,
+    growDifficulty: own.growDifficulty,
+    odorLevel: own.odorLevel,
+    cycleDays: seedType === 'Autoflower' ? durationDays : null,
+    flowerDays: seedType === 'Autoflower' ? null : durationDays,
+    yieldGPlant: own.yieldGPlant,
+    matureHeightCm: own.matureHeightCm,
+  });
+
+  return (
+    <div className="flex flex-col gap-2.5 bg-ink-950 px-5 py-4">
+      <div className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-300">
+        <ClockIcon className="h-3.5 w-3.5 shrink-0" />
+        <span>Pending review · Visible only to you</span>
+      </div>
+      <p className="text-xs leading-relaxed text-mist-500">
+        Your feedback and grow measurements are queued for automated quality
+        screening before going live and updating strain averages.
+      </p>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-mist-400">
+        <span className="font-medium text-mist-50">{handleLabel(handle)}</span>
+        {own.rating !== null && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="inline-flex items-center gap-1 font-mono font-semibold tabular-nums text-leaf-300">
+              <StarIcon className="h-3 w-3 text-amber-400" />
+              {own.rating.toFixed(1)}
+            </span>
+          </>
+        )}
+        <span aria-hidden="true">·</span>
+        <span>{formatDisplayDate(own.createdAt)}</span>
+      </div>
+      {own.body && (
+        <p className="whitespace-pre-line text-sm leading-relaxed text-mist-300">
+          {own.body}
+        </p>
+      )}
+      {(smokeLine.length > 0 || growLine.length > 0) && (
+        <div className="flex flex-col gap-1 text-xs text-mist-500">
+          {smokeLine.length > 0 && <p>{smokeLine.join(' · ')}</p>}
+          {growLine.length > 0 && <p>{growLine.join(' · ')}</p>}
+        </div>
+      )}
+      {own.media.length > 0 && (
+        <ReviewMediaStrip
+          items={own.media.map((item) => ({
+            id: item.id,
+            type: item.type,
+            url: item.url,
+            posterUrl: null,
+            caption: item.caption,
+            stage: formatMediaStage(item.stage),
+            durationSeconds: item.durationSeconds,
+            durationLabel: formatDurationLabel(item.durationSeconds),
+            authorHandle: handle.replace(/^@/, ''),
+            createdAtLabel: formatDisplayDate(own.createdAt),
+          }))}
+        />
+      )}
+    </div>
+  );
+}
+
 export async function ReviewsSection({
   strainId,
   strainName,
@@ -93,12 +262,12 @@ export async function ReviewsSection({
   strainSlug,
   reviews,
   reviewCount,
-  traits,
+  seedType,
 }: Props) {
   const user = await getAuthUser();
-
-  const draft = user ? await getReviewDraft(user, strainId) : null;
   const own = user ? await getOwnReview(user, strainId) : null;
+  const reviewPath = strainReviewPath(breederSlug, strainSlug);
+  const writeHref = user ? reviewPath : authPath('register', reviewPath);
 
   return (
     <section
@@ -122,14 +291,39 @@ export async function ReviewsSection({
           </p>
         </div>
 
-        <a
-          href={user ? '#write-review' : '/auth/register'}
+        <Link
+          href={writeHref}
           className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-leaf-400 px-4 py-2 text-xs font-semibold text-ink-950 transition-colors hover:bg-leaf-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-leaf-300"
         >
           <PenIcon className="h-3.5 w-3.5" />
           <span>Write a review</span>
-        </a>
+        </Link>
       </div>
+
+      {user && own?.status === 'pending' && (
+        <div className="border-b border-white/[0.07]">
+          <PendingReviewCard handle={user.handle} own={own} seedType={seedType} />
+        </div>
+      )}
+
+      {user && own?.status === 'rejected' && (
+        <div className="border-b border-white/[0.07] bg-ink-950 px-5 py-4">
+          <p className="text-sm font-medium text-amber-200">
+            Your review of {strainName} was not accepted.
+          </p>
+          {own.rejectionReason && (
+            <p className="mt-1 text-xs text-amber-200/80">
+              {own.rejectionReason}
+            </p>
+          )}
+          <Link
+            href={reviewPath}
+            className="mt-2 inline-block text-xs font-medium text-leaf-300 hover:underline"
+          >
+            Edit and resubmit your review →
+          </Link>
+        </div>
+      )}
 
       {reviews.length > 0 && (
         <ul className="divide-y divide-white/[0.06]">
@@ -137,6 +331,22 @@ export async function ReviewsSection({
             const media = reviewMedia(review);
             const handle = handleLabel(review.handle);
             const dateLabel = formatDisplayDate(review.createdAt);
+            const durationDays = durationDaysFor(
+              seedType,
+              review.cycleDays,
+              review.flowerDays
+            );
+            const { smokeLine, growLine } = structuredLines({
+              likedTraits: review.likedTraits,
+              sativaPerceivedPct: review.sativaPerceivedPct,
+              environment: review.environment,
+              growDifficulty: review.growDifficulty,
+              odorLevel: review.odorLevel,
+              cycleDays: seedType === 'Autoflower' ? durationDays : null,
+              flowerDays: seedType === 'Autoflower' ? null : durationDays,
+              yieldGPlant: review.yieldGPlant,
+              matureHeightCm: review.matureHeightCm,
+            });
 
             return (
               <li key={review.id} className="flex flex-col gap-3 px-5 py-4">
@@ -169,30 +379,10 @@ export async function ReviewsSection({
                   </p>
                 )}
 
-                {(review.sativaPerceivedPct !== null ||
-                  review.likedTraits.length > 0) && (
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-mist-500">
-                    {review.sativaPerceivedPct !== null && (
-                      <span>
-                        Perceived balance:{' '}
-                        <span className="font-mono tabular-nums text-mist-300">
-                          {review.sativaPerceivedPct}% sativa
-                        </span>
-                      </span>
-                    )}
-
-                    {review.likedTraits.length > 0 && (
-                      <ul className="flex flex-wrap gap-1.5">
-                        {review.likedTraits.map((key) => (
-                          <li
-                            key={key}
-                            className="rounded-full border border-leaf-400/25 bg-leaf-400/10 px-2 py-0.5 text-[11px] capitalize text-leaf-300"
-                          >
-                            {traitLabel(key)}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
+                {(smokeLine.length > 0 || growLine.length > 0) && (
+                  <div className="flex flex-col gap-1 text-xs text-mist-500">
+                    {smokeLine.length > 0 && <p>{smokeLine.join(' · ')}</p>}
+                    {growLine.length > 0 && <p>{growLine.join(' · ')}</p>}
                   </div>
                 )}
 
@@ -201,61 +391,6 @@ export async function ReviewsSection({
             );
           })}
         </ul>
-      )}
-
-      {user && (
-        <div
-          id="write-review"
-          className="scroll-mt-24 border-t border-white/[0.07] px-5 py-5"
-        >
-          <h3 className="text-xs font-medium uppercase tracking-wider text-mist-500">
-            Write a review
-          </h3>
-
-          <div className="mt-3">
-            {own && own.status !== 'rejected' ? (
-              <div className="rounded-xl border border-white/10 bg-ink-950 p-5 text-sm text-mist-300">
-                <p>
-                  {own.status === 'approved'
-                    ? 'Your review is published.'
-                    : own.status === 'pending'
-                      ? 'Your review is awaiting approval.'
-                      : 'Your review is not currently visible.'}
-                </p>
-                <Link
-                  href="/account"
-                  className="mt-2 inline-block text-xs text-leaf-300 hover:underline"
-                >
-                  Manage it on your account page →
-                </Link>
-              </div>
-            ) : (
-              <>
-                {own?.status === 'rejected' && (
-                  <div className="mb-4 rounded-xl border border-amber-300/30 bg-amber-300/5 p-4 text-sm text-amber-200">
-                    <p className="font-medium">This review was not accepted.</p>
-                    {own.rejectionReason && (
-                      <p className="mt-1 text-amber-200/80">
-                        {own.rejectionReason}
-                      </p>
-                    )}
-                    <p className="mt-2 text-xs text-amber-200/70">
-                      Your text is still below — edit it and submit again.
-                    </p>
-                  </div>
-                )}
-                <ReviewForm
-                  breederSlug={breederSlug}
-                  strainSlug={strainSlug}
-                  strainName={strainName}
-                  traits={traits}
-                  draft={draft}
-                  ownReview={own}
-                />
-              </>
-            )}
-          </div>
-        </div>
       )}
     </section>
   );
